@@ -5,7 +5,7 @@ OBJECTDIR=../projects/build_lpxx30
 USERAPP_SRC = \
 app_main.c \
 config.c gpio.c   i2c.c  mqttcli.c  network.c  \
-buzzer.c    dimmer.c  httpd.c  led.c  mqttlib.c  relay.c    timer.c
+buzzer.c    dimmer.c  httpd.c  led.c  mqttlib.c  relay.c    timer.c export.c
 
 APPCFLAGS = -DSUPPORT_UART_THROUGH -D__LPXX30__
 

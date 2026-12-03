@@ -120,6 +120,7 @@ enum {
 void USER_FUNC config_init(void);
 void USER_FUNC config_save(void);
 void USER_FUNC reboot(void);
+void USER_FUNC export_init(void);
 
 int at_cmd(char *cmd, char **words, int nrwords, int maxlen);
 

@@ -337,6 +337,11 @@
               <FilePath>..\src\timer.c</FilePath>
             </File>
             <File>
+              <FileName>export.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\src\export.c</FilePath>
+            </File>
+            <File>
               <FileName>network.c</FileName>
               <FileType>1</FileType>
               <FilePath>..\src\network.c</FilePath>
