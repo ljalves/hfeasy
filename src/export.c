@@ -425,7 +425,7 @@ static const char *webexport_page =
 	"const u=new Uint8Array(b.length);for(let i=0;i<b.length;i++)u[i]=b.charCodeAt(i);"\
 	"parts.push(u);o+=u.length;s.textContent=o+' / '+n;if(u.length==0)break;}"\
 	"const a=document.createElement('a');a.href=URL.createObjectURL(new Blob(parts));"\
-	"a.download='hfeasy-webpage.bin';a.click();"\
+	"const d=new Date(),q=n=>String(n).padStart(2,'0');a.download='hfeasy-webpage_'+d.getFullYear()+q(d.getMonth()+1)+q(d.getDate())+'-'+q(d.getHours())+q(d.getMinutes())+q(d.getSeconds())+'.bin';a.click();"\
 	"}catch(e){document.getElementById('s').textContent='error: '+e;}};"\
 	"</script></body></html>";
 

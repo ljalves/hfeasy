@@ -197,7 +197,7 @@ static const char *main_page =
 	"<tr><td><a href=\"timer\">Timers</a>"\
 	"<tr><td><a href=\"status\">Status</a>"\
 	"<tr><td><a href=\"log\">Logs</a>"\
-	"<tr><td><a href=\"export\" download=\"hfeasy-config.json\">Export config</a>"\
+	"<tr><td><a href=\"export\" id=\"exp\" download=\"hfeasy-config.json\">Export config</a>"\
 	"<tr><td><a href=\"import\">Import config</a>"\
 	"<tr><td><a href=\"webexport\">Export module web pages</a>"\
 	"<tr><td><a href=\"upgrade\">Upgrade</a>"\
@@ -210,6 +210,15 @@ static const char *main_page =
 	"const boff = document.getElementById('btn_off');"\
 	"bon.addEventListener('click', async _ => { try { const response = await fetch('/state?sw=255', {method: 'get'}); } catch(err) { console.error(`Error: ${err}`); }});"\
 	"boff.addEventListener('click', async _ => { try { const response = await fetch('/state?sw=0', {method: 'get'}); } catch(err) { console.error(`Error: ${err}`); }});"\
+		"const p2=n=>String(n).padStart(2,'0');"\
+	"document.getElementById('exp').addEventListener('click',async ev=>{ev.preventDefault();try{"\
+	"const t=await (await fetch('/export')).text();const j=JSON.parse(t);const d=new Date();"\
+	"let s=(j.datetime||'').slice(0,19).replace(/[-:]/g,'').replace('T','-');"\
+	"if(!s)s=''+d.getFullYear()+p2(d.getMonth()+1)+p2(d.getDate())+'-'+p2(d.getHours())+p2(d.getMinutes())+p2(d.getSeconds());"\
+	"const n=((j.hfeasy&&j.hfeasy.friendly_name)||'hfeasy').replace(/[^\\w-]/g,'_');"\
+	"const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([t],{type:'application/json'}));"\
+	"a.download='hfeasy-config_'+n+'_'+s+'.json';a.click();"\
+	"}catch(x){alert('Export failed: '+x);}});"\
 	"</script>"\
 	"</body></html>";
 
