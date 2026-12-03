@@ -33,11 +33,13 @@ I386="$TOOLS_DIR/i386"
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 SETUP=0
+SONGS=0
 UPGRADE_NAME=HFEASY_UPGRADE.bin
 
 while [ $# -gt 0 ]; do
 	case "$1" in
 		--setup) SETUP=1 ;;
+		--songs) SONGS=1 ;;
 		--name) shift; UPGRADE_NAME="$1" ;;
 		-h|--help) sed -n '2,24p' "$0"; exit 0 ;;
 		*) echo "unknown option: $1" >&2; exit 1 ;;
@@ -106,7 +108,7 @@ chmod +x "$WORK/tools/gen_upgrade_bin" "$WORK/tools/imgpkt"
 
 # the default target also runs gen_upgrade_bin, which may not run natively here:
 # only the application image is needed from make, we package it ourselves.
-( cd "$WORK" && make CROSS_COMPILE="$CROSS" > "$WORK/make.log" 2>&1 ) || true
+( cd "$WORK" && make CROSS_COMPILE="$CROSS" BUZZER_SONGS=$SONGS > "$WORK/make.log" 2>&1 ) || true
 BIN="$WORK/projects/build_lpxx30/HFEASY.bin"
 # The image (.text + initialised .data, i.e. HFEASY.bin) must fit in the code
 # area of the module (FLASH region of the linker script, 588K). The linker only

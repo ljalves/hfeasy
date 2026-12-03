@@ -62,6 +62,7 @@ Linux or WSL (Debian/Ubuntu), no root needed. From the repository root:
 bash tools/build.sh --setup     # once: arm-none-eabi-gcc 7-2018-q2, make, 32bit loader
 bash tools/build.sh             # build
 bash tools/build.sh --name HFEASY_WEB_UPGRADE_LPB130_V11.bin   # custom name for the web upgrade file
+bash tools/build.sh --songs   # with the buzzer melodies (they do not fit the LPB130 flash: the size check fails there; for other modules)
 ```
 
 Output in `projects/build_lpxx30/`:
