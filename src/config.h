@@ -60,6 +60,9 @@ struct hfeasy_config {
 	char      cron[100];
 	
 	uint8_t   pwron_state;
+
+	/* continuation of cron, at the end so that the stored layout is unchanged */
+	char      cron_more[200];
 };
 
 struct hfeasy_state {
@@ -120,6 +123,7 @@ enum {
 void USER_FUNC config_init(void);
 void USER_FUNC config_save(void);
 void USER_FUNC reboot(void);
+void USER_FUNC export_init(void);
 
 int at_cmd(char *cmd, char **words, int nrwords, int maxlen);
 

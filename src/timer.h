@@ -55,5 +55,12 @@ struct hfeasy_timer {
 
 
 void USER_FUNC timer_init(void);
+time_t USER_FUNC hf_time(void);
+void USER_FUNC timer_cron_changed(void);
+/* the crontab is stored in cfg.cron + cfg.cron_more: out must hold TIMER_CRON_MAX bytes */
+#define TIMER_CRON_MAX 300
+struct hfeasy_config;
+void USER_FUNC timer_cron_get(struct hfeasy_config *cfg, char *out);
+void USER_FUNC timer_cron_set(struct hfeasy_config *cfg, const char *s);
 
 #endif

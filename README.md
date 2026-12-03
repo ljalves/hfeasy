@@ -18,6 +18,14 @@ After flashing hfeasy, open web page:
   * off: http://\<deviceip\>/state?sw=0
 * Timers:
   * http://\<deviceip\>/timer
+* Export the whole configuration (HFeasy settings, WiFi, IP, NTP, crontab...) as JSON:
+  * http://\<deviceip\>/export (also the *Export config* link on the main page)
+  * the WiFi SSID and keys are not exported; the file still contains the MQTT and web login passwords in clear text: keep it safe
+* Import a configuration exported by `/export`:
+  * http://\<deviceip\>/import (select the JSON file; network settings - WiFi mode, IP, DNS, access point, web login - are only imported if the box is checked)
+  * nothing is written to flash until you click *Save to flash and restart*
+* Export the module web pages partition ("customized webpage" of the module web server):
+  * http://\<deviceip\>/webexport (downloads `hfeasy-webpage.bin`)
 
 # Recovery mode
   * The device will reset config options and change to AP mode so that you can re-configure it.
@@ -46,6 +54,22 @@ After flashing hfeasy, open web page:
 
 * Orvibo S20 WiWo-S20-E2 (https://github.com/ljalves/hfeasy/issues/21)
 
+# Building
+
+Linux or WSL (Debian/Ubuntu), no root needed. From the repository root:
+
+```
+bash tools/build.sh --setup     # once: arm-none-eabi-gcc 7-2018-q2, make, 32bit loader
+bash tools/build.sh             # build
+bash tools/build.sh --name HFEASY_WEB_UPGRADE_LPB130_V11.bin   # custom name for the web upgrade file
+bash tools/build.sh --songs   # with the buzzer melodies (they do not fit the LPB130 flash: the size check fails there; for other modules)
+```
+
+Output in `projects/build_lpxx30/`:
+* `HFEASY.bin`: serial upload image
+* `HFEASY_UPGRADE.bin` (or the `--name` file): image to upload through the web interface
+
+Tools are installed in `~/.hfeasy-tools` (override with `HFEASY_TOOLS`). The build runs in a temporary copy, so a repository path containing spaces is fine.
 # Firmware
 * [Releases](https://github.com/ljalves/hfeasy/releases/)
 
@@ -100,3 +124,7 @@ If you upgrade to the latest official firmware, the user/pass is changed to admi
 # TODO
 * Add dayly/weekly timers (configurable by webpage)
 * ... and suggestions are welcome (open an issue)
+
+## Default module web pages
+
+`web/hfeasy-webpage.bin` is a backup of the default web partition of the module (see `web/README.md`), to restore a module whose web access was broken by "Upgrade customized webpage".

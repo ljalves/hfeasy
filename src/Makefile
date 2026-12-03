@@ -5,9 +5,13 @@ OBJECTDIR=../projects/build_lpxx30
 USERAPP_SRC = \
 app_main.c \
 config.c gpio.c   i2c.c  mqttcli.c  network.c  \
-buzzer.c    dimmer.c  httpd.c  led.c  mqttlib.c  relay.c    timer.c
+buzzer.c    dimmer.c  httpd.c  led.c  mqttlib.c  relay.c    timer.c export.c
 
 APPCFLAGS = -DSUPPORT_UART_THROUGH -D__LPXX30__
+# buzzer melodies: make BUZZER_SONGS=1 (too big for the LPB130 flash, off by default)
+ifeq ($(BUZZER_SONGS),1)
+APPCFLAGS += -DHFEASY_BUZZER_SONGS
+endif
 
 USERAPP_OBJS=${addprefix $(OBJECTDIR)/,$(USERAPP_SRC:.c=.o) $(USERAPP_SRC:.c=.o)}
 

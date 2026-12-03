@@ -1,8 +1,8 @@
-//#include <unistd.h>
+#include <unistd.h>
 #include "hfeasy.h"
 
 #define HTTP_SERVER_PORT	8080
-#define HTTPD_MAX_PAGES		20
+#define HTTPD_MAX_PAGES		32
 
 #define HTTPD_RECV_TIMEOUT 3000
 
@@ -165,13 +165,16 @@ static void USER_FUNC convert_ascii(char *str)
 
 int USER_FUNC httpd_arg_find(char *url, char *arg, char *val)
 {
-	char *a, *s;
-	char buf[256];
+	char *a, *s, *buf;
+	int ret = 0;
 	
 	a = strchr(url, '?');
 	if (a == NULL)
 		return 0;
 
+	buf = hfmem_malloc(strlen(a) + 1);
+	if (buf == NULL)
+		return 0;
 	strcpy(buf, a + 1);
 	convert_ascii(buf);
 	a = strtok(buf, "&");
@@ -180,14 +183,18 @@ int USER_FUNC httpd_arg_find(char *url, char *arg, char *val)
 		if (s != NULL)
 			*s = '\0';
 		if (strcmp(arg, a) == 0) {
-			if (s == NULL || val == NULL)
-				return 2;
-			strcpy(val, s + 1);
-			return 1;
+			if (s == NULL || val == NULL) {
+				ret = 2;
+			} else {
+				strcpy(val, s + 1);
+				ret = 1;
+			}
+			break;
 		}
 		a = strtok(NULL, "&");
 	}
-	return 0;
+	hfmem_free(buf);
+	return ret;
 }
 
 
@@ -330,7 +337,8 @@ static int https_recv_data(int fd, char *buffer, int len, int timeout_ms, struct
 		struct httpd_page *p = httpd_pages;
 		char buf[201], *a;
 		char *r = buffer;
-		char url[201];
+		/* big enough for a POST body (crontab, import): single http thread */
+		static char url[HTTPD_URL_LEN];
 		char *sp1, *sp2;
 
 		/* basic auth */
@@ -363,7 +371,8 @@ static int https_recv_data(int fd, char *buffer, int len, int timeout_ms, struct
 			*sp2 = '\0';
 		}		
 		
-		strncpy(url, sp1+1, 200);
+		strncpy(url, sp1+1, HTTPD_URL_LEN - 1);
+		url[HTTPD_URL_LEN - 1] = '\0';
 		
 		//log_printf("url='%s' size=%d\r\n", url, strlen(url));
 		
