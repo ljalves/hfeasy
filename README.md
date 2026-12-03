@@ -20,7 +20,7 @@ After flashing hfeasy, open web page:
   * http://\<deviceip\>/timer
 * Export the whole configuration (HFeasy settings, WiFi, IP, NTP, crontab...) as JSON:
   * http://\<deviceip\>/export (also the *Export config* link on the main page)
-  * the file contains the WiFi and MQTT passwords in clear text: keep it safe
+  * the WiFi SSID and keys are not exported; the file still contains the MQTT and web login passwords in clear text: keep it safe
 
 # Recovery mode
   * The device will reset config options and change to AP mode so that you can re-configure it.

@@ -158,15 +158,14 @@ static void USER_FUNC httpd_page_export(char *url, char *rsp)
 	jw_str(&w, "mqtt_off_value", c->mqtt_off_value);
 	jw_close(&w);
 
-	/* configuration stored by the WiFi module (AT commands) */
+	/* configuration stored by the WiFi module (AT commands).
+ * The WiFi SSID and the WiFi/AP keys (WSSSID, WSKEY, WAKEY) are deliberately
+ * NOT exported for security reasons. */
 	jw_open(&w, "at");
 	jw_at(&w, "WMODE", "WMODE");
-	jw_at(&w, "WSSSID", "WSSSID");
-	jw_at(&w, "WSKEY", "WSKEY");
 	jw_at(&w, "WANN", "WANN");
 	jw_at(&w, "WSDNS", "WSDNS");
 	jw_at(&w, "WAP", "WAP");
-	jw_at(&w, "WAKEY", "WAKEY");
 	jw_at(&w, "LANN", "LANN");
 	jw_at(&w, "WADHCP", "WADHCP");
 	jw_at(&w, "WEBU", "WEBU");
