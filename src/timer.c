@@ -68,6 +68,16 @@ static const char* const MONTHS_ARR[] = { "FOO", "JAN", "FEB", "MAR", "APR", "MA
 void cron_parse_expr(const char* expression, cron_expr* target, const char** error);
 time_t cron_next(cron_expr* expr, time_t date);
 
+/* The SDK gettimeofday() is built with a 2x32bit struct timeval, whereas
+ * newlib's time_t is 64bit: newlib's time() then reads tv_usec as the upper
+ * 32 bits of the seconds and returns garbage. Read the seconds directly. */
+static time_t USER_FUNC hf_time(void)
+{
+	int32_t tv[4] = {0, 0, 0, 0};
+
+	gettimeofday((struct timeval *) tv, NULL);
+	return (time_t) tv[0];
+}
 static void USER_FUNC sec2time(time_t seconds, int *time)
 {
 		time[0] = seconds % 60;
@@ -117,7 +127,7 @@ static void USER_FUNC httpd_page_ntp(char *url, char *rsp)
 	char tz_s[5], now_s[50], ntpip[50], *words[5] = {NULL};
 	int ntpsync = 0, en = 0;
 	
-	time_t now = time(NULL);
+	time_t now = hf_time();
 
 /* LPXX00 SDK sets time in UTC+8 */
 #if defined(__LPXX00__)
@@ -232,7 +242,7 @@ static time_t parse_crontab(void)
 	char *t, *a;
 	char *buf = hfmem_malloc(100);
 	const char *err = NULL;
-	time_t ret = 0, next, now = time(NULL);
+	time_t ret = 0, next, now = hf_time();
 	int i;
 
 	/* cleanup */
@@ -338,7 +348,7 @@ static void USER_FUNC httpd_page_timer(char *url, char *rsp)
 	int i, j, cd[2][3];
 	
 	time_t next = 0;
-	time_t now = time(NULL);
+	time_t now = hf_time();
 	
 	for (i = 0; i < 2; i++) {
 		for (j = 0; j < 3; j++) {
@@ -404,6 +414,9 @@ static void USER_FUNC httpd_page_timer(char *url, char *rsp)
 }	
 
 
+/* set once crontab is loaded, after the first NTP sync */
+static volatile int cron_inited = 0;
+
 static void USER_FUNC timer_thread(void *opaque)
 {
 	struct hfeasy_state *state = (struct hfeasy_state *) opaque;
@@ -445,12 +458,18 @@ static void USER_FUNC timer_thread(void *opaque)
 			}
 		}
 		/* crontab */
-		now = time(NULL);
+		now = hf_time();
 		
 		/* test if ntp has sync'ed */
 		if (now < (60*60*24*365))
 			continue;
-		
+
+		/* ntp is sync'ed: now it is safe to init the cron timers (once) */
+		if (!cron_inited) {
+			log_printf("[INFO,cron]: ntp sync'ed, starting cron");
+			parse_crontab();
+			cron_inited = 1;
+		}
 		/* LPXX00 SDK sets time in UTC+8 */
 #if defined(__LPXX00__)
 		if (now > 8*60*60)
@@ -521,7 +540,7 @@ void USER_FUNC timer_init(void)
 					"timer", 512, state, HFTHREAD_PRIORITIES_LOW, NULL, NULL) != HF_SUCCESS) {
 		u_printf("timer thread create failed!\n");
 	}
-	parse_crontab();
+	/* cron timers are parsed by the timer thread once NTP has sync'ed */
 	httpd_add_page("/timer", httpd_page_timer, NULL);
 	httpd_add_page("/ntp", httpd_page_ntp, NULL);
 }
