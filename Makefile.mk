@@ -8,6 +8,7 @@ CROSS ?= $(CROSS_COMPILE)
 CC       = $(CROSS)gcc
 LD       = $(CROSS)gcc
 AS       = $(CROSS)as
+AR       = $(CROSS)ar
 NM       = $(CROSS)nm
 OBJCOPY  = $(CROSS)objcopy
 STRIP    = $(CROSS)strip

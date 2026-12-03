@@ -751,7 +751,8 @@ static const char *log_page =
   "</body></html>";
 
 
-#define LOG_BUF_SIZE 1024
+/* log shown in /log: must fit in the 4KB http buffer with header + html (see httpd.h) */
+#define LOG_BUF_SIZE 3072
 static char *log_buf = NULL;
 
 void USER_FUNC log_printf(const char *fmt, ...)
@@ -806,7 +807,7 @@ void USER_FUNC log_printf(const char *fmt, ...)
 
 static void USER_FUNC httpd_page_log(char *url, char *rsp)
 {
-	sprintf(rsp, log_page, HFEASY_VERSION_MAJOR, HFEASY_VERSION_MINOR,
+	snprintf(rsp, HTTPD_MAX_PAGE_SIZE - 200, log_page, HFEASY_VERSION_MAJOR, HFEASY_VERSION_MINOR,
 					HFEASY_VERSION_MAJOR, HFEASY_VERSION_MINOR,
 					log_buf);
 }
