@@ -414,8 +414,38 @@ static void USER_FUNC httpd_page_timer(char *url, char *rsp)
 }	
 
 
-/* set once crontab is loaded, after the first NTP sync */
+/* The crontab is loaded by the timer thread, not at boot: it waits for the
+ * first NTP sync, but never longer than CRON_NTP_WAIT_SEC, and not at all if
+ * NTP is disabled. Cron actions are only executed while the clock is valid. */
+#define CRON_NTP_WAIT_SEC	120
+#define CRON_MIN_VALID_TIME	(60*60*24*365)
+
 static volatile int cron_inited = 0;
+static volatile int cron_reload = 0;
+
+/* ask the timer thread to (re)load the crontab from the config */
+void USER_FUNC timer_cron_changed(void)
+{
+	cron_reload = 1;
+}
+
+static int USER_FUNC ntp_is_enabled(void)
+{
+	char cmd[40], *words[5] = {NULL};
+
+	strcpy(cmd, "AT+NTPEN");
+	if (at_cmd(cmd, words, 3, 39) > 0 && words[1] != NULL)
+		return strcmp(words[1], "on") == 0;
+	/* unknown: behave as if it was enabled */
+	return 1;
+}
+
+static void USER_FUNC cron_start(const char *why)
+{
+	log_printf("[INFO,cron]: %s, starting cron", why);
+	parse_crontab();
+	cron_inited = 1;
+}
 
 static void USER_FUNC timer_thread(void *opaque)
 {
@@ -423,6 +453,7 @@ static void USER_FUNC timer_thread(void *opaque)
 	time_t now;
 	struct hfeasy_timer *tmr;
 	int i;
+	int ntp_checked = 0;
 	
 	while (1) {
 		msleep(1000);
@@ -460,16 +491,31 @@ static void USER_FUNC timer_thread(void *opaque)
 		/* crontab */
 		now = hf_time();
 		
-		/* test if ntp has sync'ed */
-		if (now < (60*60*24*365))
-			continue;
-
-		/* ntp is sync'ed: now it is safe to init the cron timers (once) */
-		if (!cron_inited) {
-			log_printf("[INFO,cron]: ntp sync'ed, starting cron");
+		/* crontab requested by an import */
+		if (cron_reload) {
+			cron_reload = 0;
 			parse_crontab();
 			cron_inited = 1;
 		}
+
+		/* init the cron timers (once) */
+		if (!cron_inited) {
+			unsigned int uptime = hfsys_get_time() / 1000;
+
+			if (now >= CRON_MIN_VALID_TIME) {
+				cron_start("ntp sync'ed");
+			} else if (!ntp_checked && uptime >= 5) {
+				ntp_checked = 1;
+				if (!ntp_is_enabled())
+					cron_start("ntp disabled, not waiting");
+			} else if (uptime >= CRON_NTP_WAIT_SEC) {
+				cron_start("no ntp sync, giving up waiting");
+			}
+		}
+
+		/* actions are only executed with a valid clock */
+		if (now < CRON_MIN_VALID_TIME)
+			continue;
 		/* LPXX00 SDK sets time in UTC+8 */
 #if defined(__LPXX00__)
 		if (now > 8*60*60)

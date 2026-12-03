@@ -2,7 +2,7 @@
 #include "hfeasy.h"
 
 #define HTTP_SERVER_PORT	8080
-#define HTTPD_MAX_PAGES		20
+#define HTTPD_MAX_PAGES		32
 
 #define HTTPD_RECV_TIMEOUT 3000
 

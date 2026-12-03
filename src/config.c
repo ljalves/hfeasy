@@ -198,6 +198,8 @@ static const char *main_page =
 	"<tr><td><a href=\"status\">Status</a>"\
 	"<tr><td><a href=\"log\">Logs</a>"\
 	"<tr><td><a href=\"export\" download=\"hfeasy-config.json\">Export config</a>"\
+	"<tr><td><a href=\"import\">Import config</a>"\
+	"<tr><td><a href=\"webexport\">Export module web pages</a>"\
 	"<tr><td><a href=\"iweb.html\">Upgrade</a>"\
 	"<tr><td><a href=\"hf\">HF</a>"\
 	"</table>"\

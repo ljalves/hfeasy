@@ -21,6 +21,11 @@ After flashing hfeasy, open web page:
 * Export the whole configuration (HFeasy settings, WiFi, IP, NTP, crontab...) as JSON:
   * http://\<deviceip\>/export (also the *Export config* link on the main page)
   * the WiFi SSID and keys are not exported; the file still contains the MQTT and web login passwords in clear text: keep it safe
+* Import a configuration exported by `/export`:
+  * http://\<deviceip\>/import (select the JSON file; network settings - WiFi mode, IP, DNS, access point, web login - are only imported if the box is checked)
+  * nothing is written to flash until you click *Save to flash and restart*
+* Export the module web pages partition ("customized webpage" of the module web server):
+  * http://\<deviceip\>/webexport (downloads `hfeasy-webpage.bin`)
 
 # Recovery mode
   * The device will reset config options and change to AP mode so that you can re-configure it.

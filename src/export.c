@@ -6,6 +6,7 @@ Export of the whole device configuration as a JSON document
 
 #include "hfeasy.h"
 #include <stdarg.h>
+#include <stddef.h>
 
 /* tiny JSON writer on a bounded buffer */
 struct jw {
@@ -200,7 +201,277 @@ static void USER_FUNC httpd_page_export(char *url, char *rsp)
 	log_printf("export: %d bytes", w.len);
 }
 
+/* ------------------------------------------------------------------------
+ * Import of the JSON produced by /export.
+ *
+ * The browser reads the file and sends each setting to /importset, one
+ * request per setting (the HTTP buffer of the device is only 4KB). Nothing is
+ * stored in flash until the user confirms with /save?save.
+ * ---------------------------------------------------------------------- */
+
+static const char *import_page =
+	"<!DOCTYPE html><html><head><title>HFeasy import</title><link rel=\"stylesheet\" href=\"/styles.css\"></head><body>"\
+	"<h1>Import config</h1><hr><a href=\"/\">Go back</a><br><br>"\
+	"Select a file exported with <i>Export config</i>:<br>"\
+	"<input type=\"file\" id=\"f\" accept=\".json\"><br><br>"\
+	"<label><input type=\"checkbox\" id=\"n\"> Also import network settings "\
+	"(WiFi mode, IP, DNS, access point, web login). The device may become unreachable if they are wrong.</label><br><br>"\
+	"<button id=\"b\">Import</button><pre id=\"o\"></pre><div id=\"s\"></div>"\
+	"<script type=\"text/javascript\">"\
+	"const o=document.getElementById('o'),P=String.fromCharCode(37);"\
+	"const L=t=>{o.textContent+=t+'\\n';};"\
+	"const E=v=>encodeURIComponent(v).split(P+'20').join('+').split(P+'3A').join(':').split(P+'2C').join(',');"\
+	"const Q=async q=>{const r=await fetch('/importset?'+q);return (await r.text()).trim();};"\
+	"document.getElementById('b').onclick=async()=>{try{"\
+	"o.textContent='';const fl=document.getElementById('f').files[0];if(!fl)throw 'no file selected';"\
+	"const j=JSON.parse(await fl.text());"\
+	"if(j.format!='hfeasy-config'||j.version_major!=1)throw 'not a HFeasy config file';"\
+	"const net=document.getElementById('n').checked?1:0;let ok=0,sk=0,er=0;"\
+	"const run=async(q,l)=>{if(q.length>190){er++;L(l+': value too long');return;}"\
+	"const r=await Q(q);if(r=='ok')ok++;else if(r=='skip')sk++;else{er++;L(l+': '+r);}};"\
+	"const h=j.hfeasy||{},a=j.at||{};"\
+	"for(const k in h)await run('h='+k+'&v='+E(Array.isArray(h[k])?h[k].join(','):String(h[k])),k);"\
+	"for(const k in a){if(a[k]==='')continue;await run('a='+k+'&net='+net+'&v='+E(a[k]),k);}"\
+	"L('done: '+ok+' applied, '+sk+' skipped, '+er+' error(s)');"\
+	"document.getElementById('s').innerHTML='<br><a href=\"/save?save\">Save to flash and restart</a>';"\
+	"}catch(e){L('error: '+e);}};"\
+	"</script></body></html>";
+
+static void USER_FUNC httpd_page_import(char *url, char *rsp)
+{
+	snprintf(rsp, HTTPD_MAX_PAGE_SIZE - 200, "%s", import_page);
+}
+
+enum { F_STR, F_U8, F_U16, F_U32, F_INT, F_TIME };
+
+struct import_field {
+	const char *key;
+	uint8_t type;
+	uint16_t off;
+	uint16_t size;
+};
+
+#define FLD(k, t, m) { k, t, offsetof(struct hfeasy_config, m), sizeof(((struct hfeasy_config *) 0)->m) }
+
+static const struct import_field import_fields[] = {
+	FLD("friendly_name", F_STR, friendly_name),
+	FLD("httpd_settings", F_U8, httpd_settings),
+	FLD("led1", F_U8, led[0]),
+	FLD("led2", F_U8, led[1]),
+	FLD("device", F_INT, device),
+	FLD("recovery_time", F_U32, recovery_time),
+	FLD("debounce_time", F_U32, debounce_time),
+	FLD("recovery_count", F_U8, recovery_count),
+	FLD("pwron_state", F_U8, pwron_state),
+	FLD("tz", F_INT, tz),
+	FLD("countdown_off", F_TIME, countdown[0]),
+	FLD("countdown_on", F_TIME, countdown[1]),
+	FLD("cron", F_STR, cron),
+	FLD("mqtt_server_hostname", F_STR, mqtt_server_hostname),
+	FLD("mqtt_server_port", F_U16, mqtt_server_port),
+	FLD("mqtt_server_user", F_STR, mqtt_server_user),
+	FLD("mqtt_server_pass", F_STR, mqtt_server_pass),
+	FLD("mqtt_topic", F_STR, mqtt_topic),
+	FLD("mqtt_full_topic", F_STR, mqtt_full_topic),
+	FLD("mqtt_qos", F_U8, mqtt_qos),
+	FLD("mqtt_on_value", F_STR, mqtt_on_value),
+	FLD("mqtt_off_value", F_STR, mqtt_off_value),
+};
+
+/* AT settings that can be imported; net=1: can make the device unreachable
+ * or lock the user out, only applied when explicitly requested */
+struct import_at {
+	const char *name;
+	uint8_t net;
+};
+
+static const struct import_at import_ats[] = {
+	{ "NTPEN", 0 },
+	{ "NTPSER", 0 },
+	{ "NTPRF", 0 },
+	{ "WMODE", 1 },
+	{ "WANN", 1 },
+	{ "WSDNS", 1 },
+	{ "WAP", 1 },
+	{ "LANN", 1 },
+	{ "WADHCP", 1 },
+	{ "WEBU", 1 },
+};
+
+static int USER_FUNC import_gpio(struct hfeasy_config *c, const char *v)
+{
+	int tmp[CONFIG_GPIO_CONFIG + 1], n = 0;
+	const char *p = v;
+	char *e;
+
+	while (*p != '\0' && n < CONFIG_GPIO_CONFIG + 1) {
+		tmp[n++] = strtol(p, &e, 10);
+		if (e == p)
+			return 0;
+		p = (*e == ',') ? e + 1 : e;
+	}
+	if (n != CONFIG_GPIO_CONFIG + 1 || *p != '\0')
+		return 0;
+	memcpy(c->gpio_config, tmp, sizeof(tmp));
+	return 1;
+}
+
+static void USER_FUNC httpd_page_importset(char *url, char *rsp)
+{
+	struct hfeasy_state *state = config_get_state();
+	char key[40], v[110], net[4];
+	unsigned int i;
+
+	strcpy(rsp, "error: bad request");
+	v[0] = '\0';
+	if (httpd_arg_find(url, "v", v) == 0)
+		v[0] = '\0';
+
+	if (httpd_arg_find(url, "h", key) == 1) {
+		char *base;
+
+		if (strcmp(key, "gpio_config") == 0) {
+			strcpy(rsp, import_gpio(&state->cfg, v) ? "ok" : "error: bad gpio_config");
+			return;
+		}
+		for (i = 0; i < sizeof(import_fields) / sizeof(import_fields[0]); i++) {
+			const struct import_field *f = &import_fields[i];
+
+			if (strcmp(key, f->key) != 0)
+				continue;
+			base = (char *) &state->cfg + f->off;
+			switch (f->type) {
+			case F_STR:
+				strncpy(base, v, f->size - 1);
+				base[f->size - 1] = '\0';
+				if (strcmp(key, "cron") == 0)
+					timer_cron_changed();
+				break;
+			case F_U8:
+				*(uint8_t *) base = (uint8_t) atoi(v);
+				break;
+			case F_U16:
+				*(uint16_t *) base = (uint16_t) atoi(v);
+				break;
+			case F_U32:
+				*(uint32_t *) base = (uint32_t) strtoul(v, NULL, 10);
+				break;
+			case F_INT:
+				if (strcmp(key, "device") == 0 && (atoi(v) < 0 || atoi(v) >= DEVICE_END)) {
+					strcpy(rsp, "error: unknown device type");
+					return;
+				}
+				*(int *) base = atoi(v);
+				break;
+			case F_TIME:
+				*(time_t *) base = (time_t) atol(v);
+				break;
+			}
+			strcpy(rsp, "ok");
+			return;
+		}
+		strcpy(rsp, "error: unknown key");
+		return;
+	}
+
+	if (httpd_arg_find(url, "a", key) == 1) {
+		char cmd[150], ans[100];
+		int allow_net = (httpd_arg_find(url, "net", net) == 1 && net[0] == '1');
+
+		for (i = 0; i < sizeof(import_ats) / sizeof(import_ats[0]); i++) {
+			const char *p;
+
+			if (strcmp(key, import_ats[i].name) != 0)
+				continue;
+			if (import_ats[i].net && !allow_net) {
+				strcpy(rsp, "skip");
+				return;
+			}
+			for (p = v; *p != '\0'; p++) {
+				if ((unsigned char) *p < 0x20) {
+					strcpy(rsp, "error: bad character");
+					return;
+				}
+			}
+			snprintf(cmd, sizeof(cmd) - 1, "AT+%s=%s\r\n", key, v);
+			memset(ans, 0, sizeof(ans));
+			hfat_send_cmd(cmd, strlen(cmd) + 1, ans, sizeof(ans) - 1);
+			strcpy(rsp, strncmp(ans, "+ok", 3) == 0 ? "ok" : "error: refused by module");
+			return;
+		}
+		strcpy(rsp, "error: unknown AT setting");
+		return;
+	}
+}
+
+/* ------------------------------------------------------------------------
+ * Export of the module web pages partition ("customized webpage" of the
+ * module web server): read-only, served as base64 chunks that the browser
+ * joins into a file, which can then be sent to another device with the
+ * "Upgrade customized webpage" option of /iweb.html.
+ * ---------------------------------------------------------------------- */
+
+#define WEBEXP_CHUNK	2048
+
+static const char *webexport_page =
+	"<!DOCTYPE html><html><head><title>HFeasy web export</title><link rel=\"stylesheet\" href=\"/styles.css\"></head><body>"\
+	"<h1>Export module web pages</h1><hr><a href=\"/\">Go back</a><br><br>"\
+	"<button id=\"b\">Download</button> <span id=\"s\"></span>"\
+	"<script type=\"text/javascript\">"\
+	"document.getElementById('b').onclick=async()=>{try{"\
+	"const s=document.getElementById('s');const parts=[];let o=0,n=1;"\
+	"while(o<n){const t=(await (await fetch('/webexport?o='+o)).text()).trim().split(' ');"\
+	"n=parseInt(t[0]);if(!(n>0))throw 'read error';const b=atob(t[1]||'');"\
+	"const u=new Uint8Array(b.length);for(let i=0;i<b.length;i++)u[i]=b.charCodeAt(i);"\
+	"parts.push(u);o+=u.length;s.textContent=o+' / '+n;if(u.length==0)break;}"\
+	"const a=document.createElement('a');a.href=URL.createObjectURL(new Blob(parts));"\
+	"a.download='hfeasy-webpage.bin';a.click();"\
+	"}catch(e){document.getElementById('s').textContent='error: '+e;}};"\
+	"</script></body></html>";
+
+static void USER_FUNC b64_encode(const uint8_t *in, int len, char *out)
+{
+	static const char t[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+	int i;
+
+	for (i = 0; i < len; i += 3) {
+		uint32_t v = in[i] << 16;
+		if (i + 1 < len)
+			v |= in[i + 1] << 8;
+		if (i + 2 < len)
+			v |= in[i + 2];
+		*out++ = t[(v >> 18) & 63];
+		*out++ = t[(v >> 12) & 63];
+		*out++ = (i + 1 < len) ? t[(v >> 6) & 63] : '=';
+		*out++ = (i + 2 < len) ? t[v & 63] : '=';
+	}
+	*out = '\0';
+}
+
+static void USER_FUNC httpd_page_webexport(char *url, char *rsp)
+{
+	char tmp[16];
+	int total = WEB_ADDRESS_END - WEB_ADDRESS, off, n, hdr;
+
+	if (httpd_arg_find(url, "o", tmp) != 1) {
+		snprintf(rsp, HTTPD_MAX_PAGE_SIZE - 200, "%s", webexport_page);
+		return;
+	}
+
+	off = atoi(tmp);
+	n = total - off;
+	if (n > WEBEXP_CHUNK)
+		n = WEBEXP_CHUNK;
+	if (off < 0 || n < 0)
+		n = 0;
+	hdr = sprintf(rsp, "%d ", total);
+	/* the flash is memory mapped (XIP) */
+	b64_encode((const uint8_t *) (WEB_ADDRESS + off), n, rsp + hdr);
+}
 void USER_FUNC export_init(void)
 {
 	httpd_add_page("/export", httpd_page_export, "plain");
+	httpd_add_page("/import", httpd_page_import, NULL);
+	httpd_add_page("/importset", httpd_page_importset, "plain");
+	httpd_add_page("/webexport", httpd_page_webexport, NULL);
 }
