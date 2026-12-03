@@ -124,3 +124,7 @@ If you upgrade to the latest official firmware, the user/pass is changed to admi
 # TODO
 * Add dayly/weekly timers (configurable by webpage)
 * ... and suggestions are welcome (open an issue)
+
+## Default module web pages
+
+`web/hfeasy-webpage.bin` is a backup of the default web partition of the module (see `web/README.md`), to restore a module whose web access was broken by "Upgrade customized webpage".
