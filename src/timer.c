@@ -338,9 +338,8 @@ static const char *timer_page =
 	"<br>Mon to Fri, on from 5h to 9h and from 17h to 22h:<br>"\
 	"0 0 5 * * 1-5 :on<br>0 0 9 * * 1-5 :off<br>0 0 17 * * 1-5 :on<br>0 0 22 * * 1-5 :off<br>"\
 	"(shorter: 0 0 5,17 * * 1-5 :on and 0 0 9,22 * * 1-5 :off)<br>"\
-	"<br>Sat and Sun, on from 8h to 11h and from 17h to 00h00:<br>"\
-	"0 0 8 * * 6,0 :on<br>0 0 11 * * 6,0 :off<br>0 0 17 * * 6,0 :on<br>0 0 0 * * 0,1 :off<br>"\
-	"(the 00h00 stop is on Sunday and Monday: it ends the Saturday and Sunday evenings)<br>"\
+	"<br>Sat and Sun, on from 8h to 11h and from 17h to 23h59:<br>"\
+	"0 0 8 * * 6,0 :on<br>0 0 11 * * 6,0 :off<br>0 0 17 * * 6,0 :on<br>0 59 23 * * 6,0 :off<br>"\
 	"<br>The crontab is limited to 99 characters in total.</p>"\
 	"</body></html>";
 
