@@ -200,7 +200,7 @@ static const char *main_page =
 	"<tr><td><a href=\"export\" download=\"hfeasy-config.json\">Export config</a>"\
 	"<tr><td><a href=\"import\">Import config</a>"\
 	"<tr><td><a href=\"webexport\">Export module web pages</a>"\
-	"<tr><td><a href=\"iweb.html\">Upgrade</a>"\
+	"<tr><td><a href=\"upgrade\">Upgrade</a>"\
 	"<tr><td><a href=\"hf\">HF</a>"\
 	"</table>"\
 	"<hr><form action=\"save\" method=\"GET\"><input type=\"submit\" value=\"Save changes to flash and restart\" name=\"save\"></form>"\
@@ -222,6 +222,22 @@ static void USER_FUNC httpd_page_main(char *url, char *rsp)
 
 }
 
+static const char *upgrade_page =
+	"<!DOCTYPE html><html><head><title>HFeasy v%d.%d</title><link rel=\"stylesheet\" href=\"/styles.css\"></head><body>"\
+	"<h1>Upgrade</h1><hr><a href=\"/\">Go back</a><br><br>"\
+	"The upgrade page of the module (<a href=\"/iweb.html\">/iweb.html</a>) has two options:<br><br>"\
+	"<b>Upgrade software</b>: flash a new HFeasy firmware (the <i>*_UPGRADE.bin</i> file). This is the normal upgrade.<br><br>"\
+	"<b style=\"color:red\">Upgrade customized webpage</b>: <b>do not use it</b> unless you know exactly what you are doing. "\
+	"It replaces the default upgrade web page of the module by the file you send. "\
+	"A wrong file can make the device inaccessible afterwards: only the /iweb.html page may remain reachable and the device can then only be recovered by sending a valid webpage file again from /iweb.html.<br><br>"\
+	"Before any change, <a href=\"/webexport\">export the current module web pages</a> and keep the file.<br><br>"\
+	"<a href=\"/iweb.html\">Continue to the upgrade page of the module</a>"\
+	"</body></html>";
+
+static void USER_FUNC httpd_page_upgrade(char *url, char *rsp)
+{
+	snprintf(rsp, HTTPD_MAX_PAGE_SIZE - 200, upgrade_page, HFEASY_VERSION_MAJOR, HFEASY_VERSION_MINOR);
+}
 static const char *config_page =
 	"<!DOCTYPE html><html><head><title>HFeasy v%d.%d</title><link rel=\"stylesheet\" href=\"/styles.css\"></head><body>"\
 	"<h1>HFeasy config page</h1><hr>"\
@@ -1031,5 +1047,6 @@ void USER_FUNC config_init(void)
 	httpd_add_page("/status", httpd_page_status, NULL);
 	httpd_add_page("/log", httpd_page_log, NULL);
 	httpd_add_page("/save", httpd_page_save, NULL);
+	httpd_add_page("/upgrade", httpd_page_upgrade, NULL);
 	httpd_add_page("/at", httpd_page_at, NULL);
 }
