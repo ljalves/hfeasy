@@ -55,5 +55,6 @@ struct hfeasy_timer {
 
 
 void USER_FUNC timer_init(void);
+time_t USER_FUNC hf_time(void);
 
 #endif

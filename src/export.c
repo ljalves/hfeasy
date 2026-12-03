@@ -112,6 +112,8 @@ static void USER_FUNC httpd_page_export(char *url, char *rsp)
 	struct hfeasy_config *c = &state->cfg;
 	struct jw w;
 	int i;
+	time_t now;
+	char dt[40];
 
 	w.buf = rsp;
 	w.len = 0;
@@ -123,6 +125,26 @@ static void USER_FUNC httpd_page_export(char *url, char *rsp)
 	jw_str(&w, "firmware", "HFeasy");
 	jw_int(&w, "version_major", HFEASY_VERSION_MAJOR);
 	jw_int(&w, "version_minor", HFEASY_VERSION_MINOR);
+	/* date and time of the export (only when the clock has been set by NTP) */
+	now = hf_time();
+	if (now >= (60*60*24*365)) {
+		struct tm tm;
+		time_t loc = now + (time_t) c->tz * 60 * 60;
+
+		gmtime_r(&now, &tm);
+		snprintf(dt, sizeof(dt), "%04d-%02d-%02dT%02d:%02d:%02dZ",
+			tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday, tm.tm_hour, tm.tm_min, tm.tm_sec);
+		jw_str(&w, "datetime_utc", dt);
+		gmtime_r(&loc, &tm);
+		snprintf(dt, sizeof(dt), "%04d-%02d-%02dT%02d:%02d:%02d%c%02d:00",
+			tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday, tm.tm_hour, tm.tm_min, tm.tm_sec,
+			c->tz < 0 ? '-' : '+', c->tz < 0 ? -c->tz : c->tz);
+		jw_str(&w, "datetime", dt);
+		jw_int(&w, "timestamp", (long) now);
+	} else {
+		jw_str(&w, "datetime", "");
+		jw_str(&w, "datetime_note", "clock not synchronized");
+	}
 	jw_int(&w, "config_ver", c->ver);
 	jw_str(&w, "mac", state->mac_addr_s);
 	jw_str(&w, "module_name", state->module_name);

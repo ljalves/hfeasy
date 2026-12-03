@@ -71,7 +71,7 @@ time_t cron_next(cron_expr* expr, time_t date);
 /* The SDK gettimeofday() is built with a 2x32bit struct timeval, whereas
  * newlib's time_t is 64bit: newlib's time() then reads tv_usec as the upper
  * 32 bits of the seconds and returns garbage. Read the seconds directly. */
-static time_t USER_FUNC hf_time(void)
+time_t USER_FUNC hf_time(void)
 {
 	int32_t tv[4] = {0, 0, 0, 0};
 
