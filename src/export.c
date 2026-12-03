@@ -260,12 +260,12 @@ static const char *import_page =
 	"<script type=\"text/javascript\">"\
 	"const P=String.fromCharCode(37),L=t=>o.textContent+=t+'\\n',E=v=>encodeURIComponent(v).split(P+'20').join('+').split(P+'3A').join(':').split(P+'2C').join(',');"\
 	"b.onclick=async()=>{try{o.textContent='';const F=f.files[0];if(!F)throw 'no file';const j=JSON.parse(await F.text());"\
-	"if(j.format!='hfeasy-config'||j.version_major!=1)throw 'not a HFeasy config';let ok=0,sk=0,er=0;"\
-	"const R=async(q,l)=>{if(q.length>900){er++;L(l+': too long');return}const r=(await(await fetch('/importset',{method:'POST',body:q})).text()).trim();if(r=='ok')ok++;else if(r=='skip')sk++;else{er++;L(l+': '+r)}};"\
-	"const h=j.hfeasy||{},a=j.at||{};"\
+	"if(j.format!='hfeasy-config'||j.version_major!=1)throw 'not a HFeasy config';let ok=0,sk=0,er=0,c=0;"\
+	"const R=async(q,l)=>{if(q.length>900){er++;L(l+': too long');return}const r=(await(await fetch('/importset',{method:'POST',body:q})).text()).trim();if(r=='ok')ok++;else if(r=='skip')sk++;else{er++;L(l+': '+r)}if(l==l.toUpperCase())L(l+': '+r);s.textContent=++c+'/'+N};"\
+	"const h=j.hfeasy||{},a=j.at||{},N=Object.keys(h).length+Object.keys(a).length;s.textContent='importing, please wait (about 1s per setting)...';"\
 	"for(const k in h)await R('h='+k+'&v='+E(h[k]),k);"\
 	"for(const k in a)if(a[k]!=='')await R('a='+k+'&net='+(n.checked?1:0)+'&v='+E(a[k]),k);"\
-	"L(ok+' applied, '+sk+' skipped, '+er+' error(s)');s.innerHTML='<a href=\"/save?save\">Save to flash and restart</a>'}catch(e){L('error: '+e)}}"\
+	"L('DONE: '+ok+' applied, '+sk+' skipped, '+er+' error(s). Network settings apply after the restart.');s.innerHTML='<a href=\"/save?save\">Save to flash and restart</a>'}catch(e){L('error: '+e)}}"\
 	"</script></body></html>";
 
 static void USER_FUNC httpd_page_import(char *url, char *rsp)
@@ -374,7 +374,13 @@ static void USER_FUNC httpd_page_importset(char *url, char *rsp)
 			snprintf(cmd, sizeof(cmd) - 1, "AT+%s=%s\r\n", key, v);
 			memset(ans, 0, sizeof(ans));
 			hfat_send_cmd(cmd, strlen(cmd) + 1, ans, sizeof(ans) - 1);
-			strcpy(rsp, strncmp(ans, "+ok", 3) == 0 ? "ok" : "error: refused by module");
+			log_printf("import AT+%s: %s", key, ans);
+			if (strncmp(ans, "+ok", 3) == 0) {
+				strcpy(rsp, "ok");
+			} else {
+				ans[30] = '\0';
+				snprintf(rsp, 64, "error: module answered '%s'", ans);
+			}
 			return;
 		}
 		strcpy(rsp, "error: unknown AT setting");
