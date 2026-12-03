@@ -60,6 +60,9 @@ struct hfeasy_config {
 	char      cron[100];
 	
 	uint8_t   pwron_state;
+
+	/* continuation of cron, at the end so that the stored layout is unchanged */
+	char      cron_more[200];
 };
 
 struct hfeasy_state {

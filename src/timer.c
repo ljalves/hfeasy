@@ -235,12 +235,41 @@ static void USER_FUNC httpd_page_ntp(char *url, char *rsp)
 	ctime(&now), tz_s, en ? "checked" : "", ntpip, ntpsync);
 }	
 
+void USER_FUNC timer_cron_get(struct hfeasy_config *cfg, char *out)
+{
+	int i;
+
+	strncpy(out, cfg->cron, 99);
+	out[99] = '\0';
+	if (strlen(out) == 99) {
+		/* the flash may hold anything there if it was written by an older firmware */
+		for (i = 0; i < 199 && cfg->cron_more[i] != '\0'; i++) {
+			unsigned char ch = (unsigned char) cfg->cron_more[i];
+			if (ch != '\r' && ch != '\n' && (ch < 0x20 || ch > 0x7e))
+				break;
+			out[99 + i] = ch;
+		}
+		out[99 + i] = '\0';
+	}
+}
+
+void USER_FUNC timer_cron_set(struct hfeasy_config *cfg, const char *s)
+{
+	size_t n = strlen(s);
+
+	memset(cfg->cron, 0, sizeof(cfg->cron));
+	memset(cfg->cron_more, 0, sizeof(cfg->cron_more));
+	strncpy(cfg->cron, s, 99);
+	if (n > 99)
+		strncpy(cfg->cron_more, s + 99, sizeof(cfg->cron_more) - 1);
+}
+
 static time_t parse_crontab(void)
 {
 	struct hfeasy_state *state = config_get_state();
 	struct hfeasy_timer *tmr = state->timers;
 	char *t, *a;
-	char *buf = hfmem_malloc(100);
+	char *buf = hfmem_malloc(TIMER_CRON_MAX);
 	const char *err = NULL;
 	time_t ret = 0, next, now = hf_time();
 	int i;
@@ -257,7 +286,7 @@ static time_t parse_crontab(void)
 	
 	state->timers = NULL;
 	
-	strncpy(buf, state->cfg.cron, 99);
+	timer_cron_get(&state->cfg, buf);
 	t = strtok(buf, "\r\n");
 	while (t != NULL) {
 		a = strchr(t, ':');
@@ -322,9 +351,9 @@ static const char *timer_page =
 	"<input type=\"submit\" value=\"Apply\"></form>"\
 	"<hr>"\
 	"<h2>crontab</h2>"\
-	"<form action=\"timer\" method=\"GET\">"\
+	"<form action=\"timer\" method=\"POST\">"\
 	"System time: %s<br>Next action:%s<br>"\
-	"<textarea rows=\"6\" cols=\"60\" name=\"cron\">%s</textarea>"\
+	"<textarea rows=\"8\" cols=\"60\" name=\"cron\">%s</textarea>"\
 	"<br><input type=\"submit\" value=\"Apply\"></form>"\
 	"<br><p>Syntax: seconds minutes hours day month day_of_week :action<br>"\
 	"Supported actions: on off tog on,brightness<br>"\
@@ -348,7 +377,8 @@ static void USER_FUNC httpd_page_timer(char *url, char *rsp)
 	struct hfeasy_state *state = config_get_state();
 	struct hfeasy_config *cfg = &state->cfg;
 	struct hfeasy_timer *tmr = state->timers;
-	char tmp[100], var[10], now_s[40], next_s[40];
+	static char tmp[TIMER_CRON_MAX + 4], cron_s[TIMER_CRON_MAX];
+	char var[10], now_s[40], next_s[40];
 	int ret;
 
 	/* i:timer, j:0=s,1=m,2=h */
@@ -396,7 +426,7 @@ static void USER_FUNC httpd_page_timer(char *url, char *rsp)
 	
 	ret = httpd_arg_find(url, "cron", tmp);
 	if (ret == 1) {
-		strncpy(state->cfg.cron, tmp, 99);
+		timer_cron_set(&state->cfg, tmp);
 		next = parse_crontab();
 	} else {
 		next = 0;
@@ -413,11 +443,12 @@ static void USER_FUNC httpd_page_timer(char *url, char *rsp)
 		}
 	}
 	
+	timer_cron_get(&state->cfg, cron_s);
 	strcpy(now_s, ctime(&now));
 	strcpy(next_s, ctime(&next));
 	
 	snprintf(rsp, HTTPD_MAX_PAGE_SIZE, timer_page, HFEASY_VERSION_MAJOR, HFEASY_VERSION_MINOR,
-			cd[0][2], cd[0][1], cd[0][0], cd[1][2], cd[1][1], cd[1][0], now_s, next_s, state->cfg.cron);
+			cd[0][2], cd[0][1], cd[0][0], cd[1][2], cd[1][1], cd[1][0], now_s, next_s, cron_s);
 }	
 
 

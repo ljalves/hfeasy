@@ -107,7 +107,7 @@ static void USER_FUNC jw_at(struct jw *w, const char *key, const char *cmd)
 	jw_str(w, key, v);
 }
 
-enum { F_STR, F_U8, F_U16, F_U32, F_INT, F_TIME };
+enum { F_STR, F_U8, F_U16, F_U32, F_INT, F_TIME, F_CRON };
 
 struct import_field {
 	const char *key;
@@ -131,7 +131,7 @@ static const struct import_field import_fields[] = {
 	FLD("tz", F_INT, tz),
 	FLD("countdown_off", F_TIME, countdown[0]),
 	FLD("countdown_on", F_TIME, countdown[1]),
-	FLD("cron", F_STR, cron),
+	FLD("cron", F_CRON, cron),
 	FLD("mqtt_server_hostname", F_STR, mqtt_server_hostname),
 	FLD("mqtt_server_port", F_U16, mqtt_server_port),
 	FLD("mqtt_server_user", F_STR, mqtt_server_user),
@@ -168,6 +168,7 @@ static void USER_FUNC httpd_page_export(char *url, char *rsp)
 	struct hfeasy_state *state = config_get_state();
 	struct hfeasy_config *c = &state->cfg;
 	struct jw w;
+	static char cronbuf[TIMER_CRON_MAX];
 	unsigned int i;
 	time_t now;
 	char dt[40];
@@ -215,6 +216,7 @@ static void USER_FUNC httpd_page_export(char *url, char *rsp)
 
 		switch (f->type) {
 		case F_STR:  jw_str(&w, f->key, base); break;
+		case F_CRON: timer_cron_get(c, cronbuf); jw_str(&w, f->key, cronbuf); break;
 		case F_U8:   jw_int(&w, f->key, *(uint8_t *) base); break;
 		case F_U16:  jw_int(&w, f->key, *(uint16_t *) base); break;
 		case F_U32:  jw_int(&w, f->key, (long) *(uint32_t *) base); break;
@@ -259,7 +261,7 @@ static const char *import_page =
 	"const P=String.fromCharCode(37),L=t=>o.textContent+=t+'\\n',E=v=>encodeURIComponent(v).split(P+'20').join('+').split(P+'3A').join(':').split(P+'2C').join(',');"\
 	"b.onclick=async()=>{try{o.textContent='';const F=f.files[0];if(!F)throw 'no file';const j=JSON.parse(await F.text());"\
 	"if(j.format!='hfeasy-config'||j.version_major!=1)throw 'not a HFeasy config';let ok=0,sk=0,er=0;"\
-	"const R=async(q,l)=>{if(q.length>190){er++;L(l+': too long');return}const r=(await(await fetch('/importset?'+q)).text()).trim();if(r=='ok')ok++;else if(r=='skip')sk++;else{er++;L(l+': '+r)}};"\
+	"const R=async(q,l)=>{if(q.length>900){er++;L(l+': too long');return}const r=(await(await fetch('/importset',{method:'POST',body:q})).text()).trim();if(r=='ok')ok++;else if(r=='skip')sk++;else{er++;L(l+': '+r)}};"\
 	"const h=j.hfeasy||{},a=j.at||{};"\
 	"for(const k in h)await R('h='+k+'&v='+E(h[k]),k);"\
 	"for(const k in a)if(a[k]!=='')await R('a='+k+'&net='+(n.checked?1:0)+'&v='+E(a[k]),k);"\
@@ -292,7 +294,8 @@ static int USER_FUNC import_gpio(struct hfeasy_config *c, const char *v)
 static void USER_FUNC httpd_page_importset(char *url, char *rsp)
 {
 	struct hfeasy_state *state = config_get_state();
-	char key[40], v[110], net[4];
+	static char v[TIMER_CRON_MAX + 4];
+	char key[40], net[4];
 	unsigned int i;
 
 	strcpy(rsp, "error: bad request");
@@ -317,8 +320,10 @@ static void USER_FUNC httpd_page_importset(char *url, char *rsp)
 			case F_STR:
 				strncpy(base, v, f->size - 1);
 				base[f->size - 1] = '\0';
-				if (strcmp(key, "cron") == 0)
-					timer_cron_changed();
+				break;
+			case F_CRON:
+				timer_cron_set(&state->cfg, v);
+				timer_cron_changed();
 				break;
 			case F_U8:
 				*(uint8_t *) base = (uint8_t) atoi(v);
@@ -393,8 +398,14 @@ static const char *webexport_page =
 	"<script type=\"text/javascript\">"\
 	"b.onclick=async()=>{try{let p=[],o=0,n=1,t,u,x;"\
 	"while(o<n){t=(await(await fetch('/webexport?o='+o)).text()).trim().split(' ');n=+t[0];if(!(n>0))throw 'read error';x=atob(t[1]||'');u=new Uint8Array(x.length);for(let i=0;i<x.length;i++)u[i]=x.charCodeAt(i);p.push(u);o+=u.length;s.textContent=o+'/'+n;if(!u.length)break}"\
-	"const a=document.createElement('a'),d=new Date(),q=k=>(''+k).padStart(2,0);a.href=URL.createObjectURL(new Blob(p));"\
-	"a.download='hfeasy-webpage_'+d.getFullYear()+q(d.getMonth()+1)+q(d.getDate())+'-'+q(d.getHours())+q(d.getMinutes())+q(d.getSeconds())+'.bin';a.click()}catch(e){s.textContent='error: '+e}}"\
+	"const D=new Uint8Array(o);let k=0,r=-1,e;for(const z of p){D.set(z,k);k+=z.length}"\
+	"for(let i=0;i<o;i++){e=(r^D[i])&255;for(let j=0;j<8;j++)e=e&1?(e>>>1)^0xEDB88320:e>>>1;r=(r>>>8)^e}r=~r>>>0;"\
+	"const N=new TextEncoder().encode('hfeasy-webpage.bin'),m=N.length,B=a=>{const u=[];for(const[n,v]of a)for(let i=0;i<n;i++)u.push(v>>>8*i&255);return new Uint8Array(u)};"\
+	"const a=document.createElement('a'),d=new Date(),q=k=>(''+k).padStart(2,0);"\
+	"a.href=URL.createObjectURL(new Blob([B([[4,0x04034b50],[2,20],[2,0],[2,0],[2,0],[2,33],[4,r],[4,o],[4,o],[2,m],[2,0]]),N,D,"\
+	"B([[4,0x02014b50],[2,20],[2,20],[2,0],[2,0],[2,0],[2,33],[4,r],[4,o],[4,o],[2,m],[2,0],[2,0],[2,0],[2,0],[4,0],[4,0]]),N,"\
+	"B([[4,0x06054b50],[2,0],[2,0],[2,1],[2,1],[4,46+m],[4,30+m+o],[2,0]])]));"\
+	"a.download='hfeasy-webpage_'+d.getFullYear()+q(d.getMonth()+1)+q(d.getDate())+'-'+q(d.getHours())+q(d.getMinutes())+q(d.getSeconds())+'.zip';a.click()}catch(e){s.textContent='error: '+e}}"\
 	"</script></body></html>";
 
 static void USER_FUNC b64_encode(const uint8_t *in, int len, char *out)
