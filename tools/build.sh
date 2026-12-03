@@ -108,6 +108,14 @@ chmod +x "$WORK/tools/gen_upgrade_bin" "$WORK/tools/imgpkt"
 # only the application image is needed from make, we package it ourselves.
 ( cd "$WORK" && make CROSS_COMPILE="$CROSS" > "$WORK/make.log" 2>&1 ) || true
 BIN="$WORK/projects/build_lpxx30/HFEASY.bin"
+# code size against the FLASH region of the linker script (588K): a build that
+# does not fit fails at link time, and a small margin leaves no room for new code
+LDS="$WORK/sdk/4.13/libs/LPBX3.ld"
+LIMIT=$(grep -E '^[[:space:]]*FLASH' "$LDS" | head -1 | sed -n 's/.*LENGTH = \([0-9]*\)K.*/\1/p')
+USED=$("${CROSS}size" "$WORK/projects/build_lpxx30/HFEASY.elf" 2>/dev/null | awk 'NR==2{print $1}')
+if [ -n "$LIMIT" ] && [ -n "$USED" ]; then
+	echo "== code size: $USED / $((LIMIT*1024)) bytes, margin $((LIMIT*1024-USED)) bytes"
+fi
 [ -s "$BIN" ] || { grep -E " error|Error" "$WORK/make.log" | head -20; echo "build failed (no HFEASY.bin)" >&2; exit 1; }
 
 # --- web upgrade image ---

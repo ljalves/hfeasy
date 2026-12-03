@@ -107,141 +107,6 @@ static void USER_FUNC jw_at(struct jw *w, const char *key, const char *cmd)
 	jw_str(w, key, v);
 }
 
-static void USER_FUNC httpd_page_export(char *url, char *rsp)
-{
-	struct hfeasy_state *state = config_get_state();
-	struct hfeasy_config *c = &state->cfg;
-	struct jw w;
-	int i;
-	time_t now;
-	char dt[40];
-
-	w.buf = rsp;
-	w.len = 0;
-	w.max = HTTPD_MAX_PAGE_SIZE - 200;
-	rsp[0] = '\0';
-
-	jw_open(&w, NULL);
-	jw_str(&w, "format", "hfeasy-config");
-	jw_str(&w, "firmware", "HFeasy");
-	jw_int(&w, "version_major", HFEASY_VERSION_MAJOR);
-	jw_int(&w, "version_minor", HFEASY_VERSION_MINOR);
-	/* date and time of the export (only when the clock has been set by NTP) */
-	now = hf_time();
-	if (now >= (60*60*24*365)) {
-		struct tm tm;
-		time_t loc = now + (time_t) c->tz * 60 * 60;
-
-		gmtime_r(&now, &tm);
-		snprintf(dt, sizeof(dt), "%04d-%02d-%02dT%02d:%02d:%02dZ",
-			tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday, tm.tm_hour, tm.tm_min, tm.tm_sec);
-		jw_str(&w, "datetime_utc", dt);
-		gmtime_r(&loc, &tm);
-		snprintf(dt, sizeof(dt), "%04d-%02d-%02dT%02d:%02d:%02d%c%02d:00",
-			tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday, tm.tm_hour, tm.tm_min, tm.tm_sec,
-			c->tz < 0 ? '-' : '+', c->tz < 0 ? -c->tz : c->tz);
-		jw_str(&w, "datetime", dt);
-		jw_int(&w, "timestamp", (long) now);
-	} else {
-		jw_str(&w, "datetime", "");
-		jw_str(&w, "datetime_note", "clock not synchronized");
-	}
-	jw_int(&w, "config_ver", c->ver);
-	jw_str(&w, "mac", state->mac_addr_s);
-	jw_str(&w, "module_name", state->module_name);
-
-	/* configuration stored by HFeasy */
-	jw_open(&w, "hfeasy");
-	jw_str(&w, "friendly_name", c->friendly_name);
-	jw_int(&w, "httpd_settings", c->httpd_settings);
-	jw_int(&w, "led1", c->led[0]);
-	jw_int(&w, "led2", c->led[1]);
-	jw_int(&w, "device", c->device);
-	jw_key(&w, "gpio_config");
-	jw_put(&w, "[");
-	for (i = 0; i < CONFIG_GPIO_CONFIG + 1; i++)
-		jw_put(&w, "%s%d", i ? "," : "", c->gpio_config[i]);
-	jw_put(&w, "]");
-	jw_int(&w, "recovery_time", c->recovery_time);
-	jw_int(&w, "debounce_time", c->debounce_time);
-	jw_int(&w, "recovery_count", c->recovery_count);
-	jw_int(&w, "pwron_state", c->pwron_state);
-	jw_int(&w, "tz", c->tz);
-	jw_int(&w, "countdown_off", (long) c->countdown[0]);
-	jw_int(&w, "countdown_on", (long) c->countdown[1]);
-	jw_str(&w, "cron", c->cron);
-	jw_str(&w, "mqtt_server_hostname", c->mqtt_server_hostname);
-	jw_int(&w, "mqtt_server_port", c->mqtt_server_port);
-	jw_str(&w, "mqtt_server_user", c->mqtt_server_user);
-	jw_str(&w, "mqtt_server_pass", c->mqtt_server_pass);
-	jw_str(&w, "mqtt_topic", c->mqtt_topic);
-	jw_str(&w, "mqtt_full_topic", c->mqtt_full_topic);
-	jw_int(&w, "mqtt_qos", c->mqtt_qos);
-	jw_str(&w, "mqtt_on_value", c->mqtt_on_value);
-	jw_str(&w, "mqtt_off_value", c->mqtt_off_value);
-	jw_close(&w);
-
-	/* configuration stored by the WiFi module (AT commands).
- * The WiFi SSID and the WiFi/AP keys (WSSSID, WSKEY, WAKEY) are deliberately
- * NOT exported for security reasons. */
-	jw_open(&w, "at");
-	jw_at(&w, "WMODE", "WMODE");
-	jw_at(&w, "WANN", "WANN");
-	jw_at(&w, "WSDNS", "WSDNS");
-	jw_at(&w, "WAP", "WAP");
-	jw_at(&w, "LANN", "LANN");
-	jw_at(&w, "WADHCP", "WADHCP");
-	jw_at(&w, "WEBU", "WEBU");
-	jw_at(&w, "NTPEN", "NTPEN");
-	jw_at(&w, "NTPSER", "NTPSER");
-	jw_at(&w, "NTPRF", "NTPRF");
-	jw_close(&w);
-
-	jw_close(&w);
-	log_printf("export: %d bytes", w.len);
-}
-
-/* ------------------------------------------------------------------------
- * Import of the JSON produced by /export.
- *
- * The browser reads the file and sends each setting to /importset, one
- * request per setting (the HTTP buffer of the device is only 4KB). Nothing is
- * stored in flash until the user confirms with /save?save.
- * ---------------------------------------------------------------------- */
-
-static const char *import_page =
-	"<!DOCTYPE html><html><head><title>HFeasy import</title><link rel=\"stylesheet\" href=\"/styles.css\"></head><body>"\
-	"<h1>Import config</h1><hr><a href=\"/\">Go back</a><br><br>"\
-	"Select a file exported with <i>Export config</i>:<br>"\
-	"<input type=\"file\" id=\"f\" accept=\".json\"><br><br>"\
-	"<label><input type=\"checkbox\" id=\"n\"> Also import network settings "\
-	"(WiFi mode, IP, DNS, access point, web login). The device may become unreachable if they are wrong.</label><br><br>"\
-	"<button id=\"b\">Import</button><pre id=\"o\"></pre><div id=\"s\"></div>"\
-	"<script type=\"text/javascript\">"\
-	"const o=document.getElementById('o'),P=String.fromCharCode(37);"\
-	"const L=t=>{o.textContent+=t+'\\n';};"\
-	"const E=v=>encodeURIComponent(v).split(P+'20').join('+').split(P+'3A').join(':').split(P+'2C').join(',');"\
-	"const Q=async q=>{const r=await fetch('/importset?'+q);return (await r.text()).trim();};"\
-	"document.getElementById('b').onclick=async()=>{try{"\
-	"o.textContent='';const fl=document.getElementById('f').files[0];if(!fl)throw 'no file selected';"\
-	"const j=JSON.parse(await fl.text());"\
-	"if(j.format!='hfeasy-config'||j.version_major!=1)throw 'not a HFeasy config file';"\
-	"const net=document.getElementById('n').checked?1:0;let ok=0,sk=0,er=0;"\
-	"const run=async(q,l)=>{if(q.length>190){er++;L(l+': value too long');return;}"\
-	"const r=await Q(q);if(r=='ok')ok++;else if(r=='skip')sk++;else{er++;L(l+': '+r);}};"\
-	"const h=j.hfeasy||{},a=j.at||{};"\
-	"for(const k in h)await run('h='+k+'&v='+E(Array.isArray(h[k])?h[k].join(','):String(h[k])),k);"\
-	"for(const k in a){if(a[k]==='')continue;await run('a='+k+'&net='+net+'&v='+E(a[k]),k);}"\
-	"L('done: '+ok+' applied, '+sk+' skipped, '+er+' error(s)');"\
-	"document.getElementById('s').innerHTML='<br><a href=\"/save?save\">Save to flash and restart</a>';"\
-	"}catch(e){L('error: '+e);}};"\
-	"</script></body></html>";
-
-static void USER_FUNC httpd_page_import(char *url, char *rsp)
-{
-	snprintf(rsp, HTTPD_MAX_PAGE_SIZE - 200, "%s", import_page);
-}
-
 enum { F_STR, F_U8, F_U16, F_U32, F_INT, F_TIME };
 
 struct import_field {
@@ -297,6 +162,113 @@ static const struct import_at import_ats[] = {
 	{ "WADHCP", 1 },
 	{ "WEBU", 1 },
 };
+
+static void USER_FUNC httpd_page_export(char *url, char *rsp)
+{
+	struct hfeasy_state *state = config_get_state();
+	struct hfeasy_config *c = &state->cfg;
+	struct jw w;
+	unsigned int i;
+	time_t now;
+	char dt[40];
+
+	w.buf = rsp;
+	w.len = 0;
+	w.max = HTTPD_MAX_PAGE_SIZE - 200;
+	rsp[0] = '\0';
+
+	jw_open(&w, NULL);
+	jw_str(&w, "format", "hfeasy-config");
+	jw_str(&w, "firmware", "HFeasy");
+	jw_int(&w, "version_major", HFEASY_VERSION_MAJOR);
+	jw_int(&w, "version_minor", HFEASY_VERSION_MINOR);
+	/* date and time of the export (only when the clock has been set by NTP) */
+	now = hf_time();
+	if (now >= (60*60*24*365)) {
+		struct tm tm;
+		time_t loc = now + (time_t) c->tz * 60 * 60;
+
+		gmtime_r(&now, &tm);
+		snprintf(dt, sizeof(dt), "%04d-%02d-%02dT%02d:%02d:%02dZ",
+			tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday, tm.tm_hour, tm.tm_min, tm.tm_sec);
+		jw_str(&w, "datetime_utc", dt);
+		gmtime_r(&loc, &tm);
+		snprintf(dt, sizeof(dt), "%04d-%02d-%02dT%02d:%02d:%02d%c%02d:00",
+			tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday, tm.tm_hour, tm.tm_min, tm.tm_sec,
+			c->tz < 0 ? '-' : '+', c->tz < 0 ? -c->tz : c->tz);
+		jw_str(&w, "datetime", dt);
+		jw_int(&w, "timestamp", (long) now);
+	} else {
+		jw_str(&w, "datetime", "");
+		jw_str(&w, "datetime_note", "clock not synchronized");
+	}
+	jw_int(&w, "config_ver", c->ver);
+	jw_str(&w, "mac", state->mac_addr_s);
+	jw_str(&w, "module_name", state->module_name);
+
+	/* configuration stored by HFeasy */
+	jw_open(&w, "hfeasy");
+	for (i = 0; i < sizeof(import_fields) / sizeof(import_fields[0]); i++) {
+		const struct import_field *f = &import_fields[i];
+		char *base = (char *) c + f->off;
+
+		switch (f->type) {
+		case F_STR:  jw_str(&w, f->key, base); break;
+		case F_U8:   jw_int(&w, f->key, *(uint8_t *) base); break;
+		case F_U16:  jw_int(&w, f->key, *(uint16_t *) base); break;
+		case F_U32:  jw_int(&w, f->key, (long) *(uint32_t *) base); break;
+		case F_INT:  jw_int(&w, f->key, *(int *) base); break;
+		case F_TIME: jw_int(&w, f->key, (long) *(time_t *) base); break;
+		}
+	}
+	jw_key(&w, "gpio_config");
+	jw_put(&w, "[");
+	for (i = 0; i < CONFIG_GPIO_CONFIG + 1; i++)
+		jw_put(&w, "%s%d", i ? "," : "", c->gpio_config[i]);
+	jw_put(&w, "]");
+	jw_close(&w);
+
+	/* configuration stored by the WiFi module (AT commands).
+	 * The WiFi SSID and the WiFi/AP keys (WSSSID, WSKEY, WAKEY) are deliberately
+	 * NOT exported for security reasons. */
+	jw_open(&w, "at");
+	for (i = 0; i < sizeof(import_ats) / sizeof(import_ats[0]); i++)
+		jw_at(&w, import_ats[i].name, import_ats[i].name);
+	jw_close(&w);
+
+	jw_close(&w);
+}
+
+/* ------------------------------------------------------------------------
+ * Import of the JSON produced by /export.
+ *
+ * The browser reads the file and sends each setting to /importset, one
+ * request per setting (the HTTP buffer of the device is only 4KB). Nothing is
+ * stored in flash until the user confirms with /save?save.
+ * ---------------------------------------------------------------------- */
+
+static const char *import_page =
+	"<!DOCTYPE html><html><head><title>HFeasy import</title><link rel=\"stylesheet\" href=\"/styles.css\"></head><body>"\
+	"<h1>Import config</h1><hr><a href=\"/\">Go back</a><br><br>"\
+	"Select a file exported with <i>Export config</i>:<br>"\
+	"<input type=\"file\" id=\"f\" accept=\".json\"><br><br>"\
+	"<label><input type=\"checkbox\" id=\"n\"> Also import network settings (WiFi mode, IP, DNS, access point, web login): the device may become unreachable if they are wrong.</label><br><br>"\
+	"<button id=\"b\">Import</button><pre id=\"o\"></pre><div id=\"s\"></div>"\
+	"<script type=\"text/javascript\">"\
+	"const P=String.fromCharCode(37),L=t=>o.textContent+=t+'\\n',E=v=>encodeURIComponent(v).split(P+'20').join('+').split(P+'3A').join(':').split(P+'2C').join(',');"\
+	"b.onclick=async()=>{try{o.textContent='';const F=f.files[0];if(!F)throw 'no file';const j=JSON.parse(await F.text());"\
+	"if(j.format!='hfeasy-config'||j.version_major!=1)throw 'not a HFeasy config';let ok=0,sk=0,er=0;"\
+	"const R=async(q,l)=>{if(q.length>190){er++;L(l+': too long');return}const r=(await(await fetch('/importset?'+q)).text()).trim();if(r=='ok')ok++;else if(r=='skip')sk++;else{er++;L(l+': '+r)}};"\
+	"const h=j.hfeasy||{},a=j.at||{};"\
+	"for(const k in h)await R('h='+k+'&v='+E(h[k]),k);"\
+	"for(const k in a)if(a[k]!=='')await R('a='+k+'&net='+(n.checked?1:0)+'&v='+E(a[k]),k);"\
+	"L(ok+' applied, '+sk+' skipped, '+er+' error(s)');s.innerHTML='<a href=\"/save?save\">Save to flash and restart</a>'}catch(e){L('error: '+e)}}"\
+	"</script></body></html>";
+
+static void USER_FUNC httpd_page_import(char *url, char *rsp)
+{
+	snprintf(rsp, HTTPD_MAX_PAGE_SIZE - 200, "%s", import_page);
+}
 
 static int USER_FUNC import_gpio(struct hfeasy_config *c, const char *v)
 {
@@ -418,15 +390,10 @@ static const char *webexport_page =
 	"<h1>Export module web pages</h1><hr><a href=\"/\">Go back</a><br><br>"\
 	"<button id=\"b\">Download</button> <span id=\"s\"></span>"\
 	"<script type=\"text/javascript\">"\
-	"document.getElementById('b').onclick=async()=>{try{"\
-	"const s=document.getElementById('s');const parts=[];let o=0,n=1;"\
-	"while(o<n){const t=(await (await fetch('/webexport?o='+o)).text()).trim().split(' ');"\
-	"n=parseInt(t[0]);if(!(n>0))throw 'read error';const b=atob(t[1]||'');"\
-	"const u=new Uint8Array(b.length);for(let i=0;i<b.length;i++)u[i]=b.charCodeAt(i);"\
-	"parts.push(u);o+=u.length;s.textContent=o+' / '+n;if(u.length==0)break;}"\
-	"const a=document.createElement('a');a.href=URL.createObjectURL(new Blob(parts));"\
-	"const d=new Date(),q=n=>String(n).padStart(2,'0');a.download='hfeasy-webpage_'+d.getFullYear()+q(d.getMonth()+1)+q(d.getDate())+'-'+q(d.getHours())+q(d.getMinutes())+q(d.getSeconds())+'.bin';a.click();"\
-	"}catch(e){document.getElementById('s').textContent='error: '+e;}};"\
+	"b.onclick=async()=>{try{let p=[],o=0,n=1,t,u,x;"\
+	"while(o<n){t=(await(await fetch('/webexport?o='+o)).text()).trim().split(' ');n=+t[0];if(!(n>0))throw 'read error';x=atob(t[1]||'');u=new Uint8Array(x.length);for(let i=0;i<x.length;i++)u[i]=x.charCodeAt(i);p.push(u);o+=u.length;s.textContent=o+'/'+n;if(!u.length)break}"\
+	"const a=document.createElement('a'),d=new Date(),q=k=>(''+k).padStart(2,0);a.href=URL.createObjectURL(new Blob(p));"\
+	"a.download='hfeasy-webpage_'+d.getFullYear()+q(d.getMonth()+1)+q(d.getDate())+'-'+q(d.getHours())+q(d.getMinutes())+q(d.getSeconds())+'.bin';a.click()}catch(e){s.textContent='error: '+e}}"\
 	"</script></body></html>";
 
 static void USER_FUNC b64_encode(const uint8_t *in, int len, char *out)

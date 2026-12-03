@@ -210,15 +210,9 @@ static const char *main_page =
 	"const boff = document.getElementById('btn_off');"\
 	"bon.addEventListener('click', async _ => { try { const response = await fetch('/state?sw=255', {method: 'get'}); } catch(err) { console.error(`Error: ${err}`); }});"\
 	"boff.addEventListener('click', async _ => { try { const response = await fetch('/state?sw=0', {method: 'get'}); } catch(err) { console.error(`Error: ${err}`); }});"\
-		"const p2=n=>String(n).padStart(2,'0');"\
-	"document.getElementById('exp').addEventListener('click',async ev=>{ev.preventDefault();try{"\
-	"const t=await (await fetch('/export')).text();const j=JSON.parse(t);const d=new Date();"\
-	"let s=(j.datetime||'').slice(0,19).replace(/[-:]/g,'').replace('T','-');"\
-	"if(!s)s=''+d.getFullYear()+p2(d.getMonth()+1)+p2(d.getDate())+'-'+p2(d.getHours())+p2(d.getMinutes())+p2(d.getSeconds());"\
-	"const n=((j.hfeasy&&j.hfeasy.friendly_name)||'hfeasy').replace(/[^\\w-]/g,'_');"\
-	"const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([t],{type:'application/json'}));"\
-	"a.download='hfeasy-config_'+n+'_'+s+'.json';a.click();"\
-	"}catch(x){alert('Export failed: '+x);}});"\
+		"document.getElementById('exp').onclick=async e=>{e.preventDefault();try{const t=await(await fetch('/export')).text(),j=JSON.parse(t),d=new Date(),q=k=>(''+k).padStart(2,0);"\
+	"const s=(j.datetime||'').slice(0,19).replace(/[-:]/g,'').replace('T','-')||''+d.getFullYear()+q(d.getMonth()+1)+q(d.getDate())+'-'+q(d.getHours())+q(d.getMinutes())+q(d.getSeconds());"\
+	"const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([t]));a.download='hfeasy-config_'+((j.hfeasy||{}).friendly_name||'hfeasy').replace(/[^\\w-]/g,'_')+'_'+s+'.json';a.click()}catch(x){alert('Export failed: '+x)}};"\
 	"</script>"\
 	"</body></html>";
 
@@ -234,13 +228,11 @@ static void USER_FUNC httpd_page_main(char *url, char *rsp)
 static const char *upgrade_page =
 	"<!DOCTYPE html><html><head><title>HFeasy v%d.%d</title><link rel=\"stylesheet\" href=\"/styles.css\"></head><body>"\
 	"<h1>Upgrade</h1><hr><a href=\"/\">Go back</a><br><br>"\
-	"The upgrade page of the module (<a href=\"/iweb.html\">/iweb.html</a>) has two options:<br><br>"\
-	"<b>Upgrade software</b>: flash a new HFeasy firmware (the <i>*_UPGRADE.bin</i> file). This is the normal upgrade.<br><br>"\
-	"<b style=\"color:red\">Upgrade customized webpage</b>: <b>do not use it</b> unless you know exactly what you are doing. "\
-	"It replaces the default upgrade web page of the module by the file you send. "\
-	"A wrong file can make the device inaccessible afterwards: only the /iweb.html page may remain reachable and the device can then only be recovered by sending a valid webpage file again from /iweb.html.<br><br>"\
-	"Before any change, <a href=\"/webexport\">export the current module web pages</a> and keep the file.<br><br>"\
-	"<a href=\"/iweb.html\">Continue to the upgrade page of the module</a>"\
+	"Normal upgrade: <a href=\"/iweb.html\">/iweb.html</a>, <i>Upgrade software</i> (the <i>*_UPGRADE.bin</i> file).<br><br>"\
+	"<b style=\"color:red\">Upgrade customized webpage</b>: it replaces the default upgrade page of the module. "\
+	"<b>A wrong file can make the device inaccessible</b> (only /iweb.html may remain reachable). Do not use it unless you know what you are doing. "\
+	"Export the current pages first: <a href=\"/webexport\">export</a>.<br><br>"\
+	"<a href=\"/iweb.html\">Continue</a>"\
 	"</body></html>";
 
 static void USER_FUNC httpd_page_upgrade(char *url, char *rsp)

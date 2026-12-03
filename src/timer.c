@@ -328,8 +328,8 @@ static const char *timer_page =
 	"<br><input type=\"submit\" value=\"Apply\"></form>"\
 	"<br><p>Syntax: seconds minutes hours day month day_of_week :action<br>"\
 	"Supported actions: on off tog on,brightness<br>"\
-	"Day of week: 0 or 7 = Sunday, 1 = Monday ... 6 = Saturday. Lists (5,17) and ranges (1-5) are supported.<br>"\
-	"<b>Times are UTC plus the timezone offset set on the NTP page</b>: with the timezone set to 0 write the crontab in UTC.<br>"\
+	"Day of week: 0 or 7 = Sunday, 1 = Monday... Lists (5,17) and ranges (1-5) work.<br>"\
+	"<b>Times are UTC + the timezone of the NTP page</b>: set it to 0 to write the crontab in UTC.<br>"\
 	"Examples:<br>"\
 	"0 0 20 * * * :on -- turn on everyday at 20h00<br>"\
 	"0 30 7 * * 1-5 :on -- turn on from Mon to Fri at 7h30<br>"\
@@ -337,10 +337,9 @@ static const char *timer_page =
 	"0 0 19 * * * :on,40 -- turn on dimmer with 40 brightness at 19h00<br>"\
 	"<br>Mon to Fri, on from 5h to 9h and from 17h to 22h:<br>"\
 	"0 0 5 * * 1-5 :on<br>0 0 9 * * 1-5 :off<br>0 0 17 * * 1-5 :on<br>0 0 22 * * 1-5 :off<br>"\
-	"(shorter: 0 0 5,17 * * 1-5 :on and 0 0 9,22 * * 1-5 :off)<br>"\
 	"<br>Sat and Sun, on from 8h to 11h and from 17h to 23h59:<br>"\
 	"0 0 8 * * 6,0 :on<br>0 0 11 * * 6,0 :off<br>0 0 17 * * 6,0 :on<br>0 59 23 * * 6,0 :off<br>"\
-	"<br>The crontab is limited to 99 characters in total.</p>"\
+	"<br>The crontab is limited to 99 characters.</p>"\
 	"</body></html>";
 
 
