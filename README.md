@@ -46,6 +46,21 @@ After flashing hfeasy, open web page:
 
 * Orvibo S20 WiWo-S20-E2 (https://github.com/ljalves/hfeasy/issues/21)
 
+# Building
+
+Linux or WSL (Debian/Ubuntu), no root needed. From the repository root:
+
+```
+bash tools/build.sh --setup     # once: arm-none-eabi-gcc 7-2018-q2, make, 32bit loader
+bash tools/build.sh             # build
+bash tools/build.sh --name HFEASY_WEB_UPGRADE_LPB130_V11.bin   # custom name for the web upgrade file
+```
+
+Output in `projects/build_lpxx30/`:
+* `HFEASY.bin`: serial upload image
+* `HFEASY_UPGRADE.bin` (or the `--name` file): image to upload through the web interface
+
+Tools are installed in `~/.hfeasy-tools` (override with `HFEASY_TOOLS`). The build runs in a temporary copy, so a repository path containing spaces is fine.
 # Firmware
 * [Releases](https://github.com/ljalves/hfeasy/releases/)
 
