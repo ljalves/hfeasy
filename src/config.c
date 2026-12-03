@@ -183,7 +183,7 @@ static void USER_FUNC httpd_page_firmware(char *url, char *rsp)
 
 static const char *main_page =
 	"<!DOCTYPE html><html><head><title>HFeasy v%d.%d</title><link rel=\"stylesheet\" href=\"/styles.css\"></head><body>"\
-	"<h1>HFeasy v%d.%d</h1><hr>"\
+	"<h1>HFeasy v%d.%d</h1><small>build " __DATE__ " " __TIME__ "</small><hr>"\
 	"<button id=\"btn_on\">ON</button>"\
 	"<button id=\"btn_off\">OFF</button>"\
 	"<hr>"\

@@ -182,6 +182,7 @@ static void USER_FUNC httpd_page_export(char *url, char *rsp)
 	jw_str(&w, "firmware", "HFeasy");
 	jw_int(&w, "version_major", HFEASY_VERSION_MAJOR);
 	jw_int(&w, "version_minor", HFEASY_VERSION_MINOR);
+	jw_str(&w, "build", __DATE__ " " __TIME__);
 	/* date and time of the export (only when the clock has been set by NTP) */
 	now = hf_time();
 	if (now >= (60*60*24*365)) {

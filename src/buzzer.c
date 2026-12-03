@@ -116,6 +116,10 @@ SOFTWARE.
 #define NOTE_DS8 4978
 
 
+/* The RTTTL songs and the player take about 8KB of flash. They are only useful with
+   a buzzer wired to the module and the LPB130 code size is limited: disabled by default,
+   build with -DHFEASY_BUZZER_SONGS to enable them. */
+#ifdef HFEASY_BUZZER_SONGS
 int notes[] = { 0,
 262, 277, 294, 311, 330, 349, 370, 392, 415, 440, 466, 494,
 523, 554, 587, 622, 659, 698, 740, 784, 831, 880, 932, 988,
@@ -549,6 +553,13 @@ static void USER_FUNC buzzer_timer_handler(hftimer_handle_t timer)
 	}
 }
 #endif
+#else
+static hftimer_handle_t buzzer_timer;
+
+static void USER_FUNC buzzer_timer_handler(hftimer_handle_t timer)
+{
+}
+#endif /* HFEASY_BUZZER_SONGS */
 
 void USER_FUNC buzzer_play(uint8_t tone)
 {
@@ -556,10 +567,15 @@ void USER_FUNC buzzer_play(uint8_t tone)
 	hfgpio_pwm_disable(GPIO_BUZZER);
 	hfgpio_fset_out_low(GPIO_BUZZER);
 
+#ifdef HFEASY_BUZZER_SONGS
 	buzzer_state.cnt = 0;
 	buzzer_state.tone = buzzer_tones[tone];
 
 	buzzer_state.song = songs[tone];
+#else
+	(void) tone;
+	return;
+#endif
 
 	hftimer_change_period(buzzer_timer, 100);
 }

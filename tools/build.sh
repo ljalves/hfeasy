@@ -108,15 +108,21 @@ chmod +x "$WORK/tools/gen_upgrade_bin" "$WORK/tools/imgpkt"
 # only the application image is needed from make, we package it ourselves.
 ( cd "$WORK" && make CROSS_COMPILE="$CROSS" > "$WORK/make.log" 2>&1 ) || true
 BIN="$WORK/projects/build_lpxx30/HFEASY.bin"
-# code size against the FLASH region of the linker script (588K): a build that
-# does not fit fails at link time, and a small margin leaves no room for new code
+# The image (.text + initialised .data, i.e. HFEASY.bin) must fit in the code
+# area of the module (FLASH region of the linker script, 588K). The linker only
+# checks .text: a larger image links fine but is silently refused by the
+# module upgrade, so it is checked here.
 LDS="$WORK/sdk/4.13/libs/LPBX3.ld"
 LIMIT=$(grep -E '^[[:space:]]*FLASH' "$LDS" | head -1 | sed -n 's/.*LENGTH = \([0-9]*\)K.*/\1/p')
-USED=$("${CROSS}size" "$WORK/projects/build_lpxx30/HFEASY.elf" 2>/dev/null | awk 'NR==2{print $1}')
-if [ -n "$LIMIT" ] && [ -n "$USED" ]; then
-	echo "== code size: $USED / $((LIMIT*1024)) bytes, margin $((LIMIT*1024-USED)) bytes"
-fi
 [ -s "$BIN" ] || { grep -E " error|Error" "$WORK/make.log" | head -20; echo "build failed (no HFEASY.bin)" >&2; exit 1; }
+BINSIZE=$(stat -c %s "$BIN")
+if [ -n "$LIMIT" ]; then
+	echo "== image size: $BINSIZE / $((LIMIT*1024)) bytes, margin $((LIMIT*1024-BINSIZE)) bytes"
+	if [ "$BINSIZE" -gt $((LIMIT*1024)) ]; then
+		echo "ERROR: the image is $((BINSIZE-LIMIT*1024)) bytes too large for the module (it would be refused by the upgrade)" >&2
+		exit 1
+	fi
+fi
 
 # --- web upgrade image ---
 PKG="$WORK/pkg"
@@ -134,6 +140,12 @@ else
 	( cd "$PKG" && timeout 120 ./gen_upgrade_bin HFEASY.bin HFEASY_UPGRADE.bin ./imgpkt >/dev/null )
 fi
 [ -s "$PKG/HFEASY_UPGRADE.bin" ] || { echo "upgrade image generation failed" >&2; exit 1; }
+# the compressed upgrade file must fit in the upgrade area (372K)
+UPSIZE=$(stat -c %s "$PKG/HFEASY_UPGRADE.bin")
+if [ "$UPSIZE" -gt $((372*1024)) ]; then
+	echo "ERROR: upgrade file too large ($UPSIZE > $((372*1024)))" >&2
+	exit 1
+fi
 
 OUT="$REPO/projects/build_lpxx30"
 mkdir -p "$OUT"
