@@ -1,4 +1,6 @@
+#if defined(__GNUC__)
 #include <unistd.h>
+#endif
 #include "hfeasy.h"
 
 #define HTTP_SERVER_PORT	8080

@@ -23,7 +23,8 @@
   Nothing is written to flash until "Save to flash and restart" is clicked.
 - **Export module web pages**: downloads the web partition of the module as a
   `.zip`, to restore a module broken by "Upgrade customized webpage". The
-  default pages are provided in `web/` (see `web/README.md`).
+  default pages are provided in `boards/lpb130/web/` (see
+  `boards/lpb130/web/README.md`).
 - **Crontab** up to 299 characters (was 99), edited through a POST form.
   New examples on `/timer`: Mon-Fri and Sat-Sun slots, with the reminder that
   times are UTC + the timezone set on the NTP page.
@@ -31,13 +32,15 @@
   webpage" replaces the default upgrade page and can make the module
   unreachable.
 - Build date shown on the main page and in the export.
-- `tools/build.sh`: reproducible build and web upgrade image on Linux/WSL
+- `boards/lpb130/tools/build.sh`: reproducible build and web upgrade image on Linux/WSL
   (`--setup`, `--name`, `--songs`).
 
 ### Notes
-- The LPB130 code area is 588 KB: the image is checked by `tools/build.sh`
+- The LPB130 code area is 588 KB: the image is checked by
+  `boards/lpb130/tools/build.sh`
   (larger images are silently refused by the module upgrade). Buzzer melodies
-  do not fit and are disabled by default; use `tools/build.sh --songs` or
+  do not fit and are disabled by default; use
+  `boards/lpb130/tools/build.sh --songs` or
   `make BUZZER_SONGS=1` for other modules.
 - After a failed upgrade, power-cycle the module before trying again.
 - Stored configuration is unchanged (same layout, `cron_more` appended at the

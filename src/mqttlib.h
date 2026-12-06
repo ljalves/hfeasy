@@ -25,11 +25,11 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 */
 
-#include <hsf.h>
 #include <limits.h>
 #include <string.h>
 #include <stdarg.h>
 #include <time.h>
+#include <hsf.h>
 
 
 /**

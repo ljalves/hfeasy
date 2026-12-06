@@ -1,4 +1,5 @@
-projects/build_*/
+/build/
+.vscode/
 *.bak
 *.uvgui.*
 *.uvguix.*

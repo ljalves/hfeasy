@@ -59,15 +59,28 @@ After flashing hfeasy, open web page:
 Linux or WSL (Debian/Ubuntu), no root needed. From the repository root:
 
 ```
-bash tools/build.sh --setup     # once: arm-none-eabi-gcc 7-2018-q2, make, 32bit loader
-bash tools/build.sh             # build
-bash tools/build.sh --name HFEASY_WEB_UPGRADE_LPB130_V11.bin   # custom name for the web upgrade file
-bash tools/build.sh --songs   # with the buzzer melodies (they do not fit the LPB130 flash: the size check fails there; for other modules)
+bash boards/lpb130/tools/build.sh --setup     # once: arm-none-eabi-gcc 7-2018-q2, make, 32bit loader
+bash boards/lpb130/tools/build.sh             # build
+bash boards/lpb130/tools/build.sh --name HFEASY_WEB_UPGRADE_LPB130_V11.bin   # custom name for the web upgrade file
+bash boards/lpb130/tools/build.sh --songs   # with the buzzer melodies (they do not fit the LPB130 flash: the size check fails there; for other modules)
 ```
 
-Output in `projects/build_lpxx30/`:
+Select the board for a Makefile build:
+
+```
+BOARD=lpb130 make
+BOARD=lpxx00 make
+BOARD=lpxx00 make clean
+```
+
+The LPXX00 Makefile uses Keil MDK ARMCC through Wine. Override `WINE` or
+`KEIL_ARMCC_BIN` if needed.
+
+Output in `build/lpb130/`:
 * `HFEASY.bin`: serial upload image
 * `HFEASY_UPGRADE.bin` (or the `--name` file): image to upload through the web interface
+
+Intermediate build artifacts are stored in `build/obj_${BOARD}/`.
 
 Tools are installed in `~/.hfeasy-tools` (override with `HFEASY_TOOLS`). The build runs in a temporary copy, so a repository path containing spaces is fine.
 # Firmware
@@ -127,4 +140,4 @@ If you upgrade to the latest official firmware, the user/pass is changed to admi
 
 ## Default module web pages
 
-`web/hfeasy-webpage.bin` is a backup of the default web partition of the module (see `web/README.md`), to restore a module whose web access was broken by "Upgrade customized webpage".
+`boards/lpb130/web/hfeasy-webpage.bin` is a backup of the default web partition of the module (see `boards/lpb130/web/README.md`), to restore a module whose web access was broken by "Upgrade customized webpage".

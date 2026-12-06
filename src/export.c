@@ -187,18 +187,28 @@ static void USER_FUNC httpd_page_export(char *url, char *rsp)
 	/* date and time of the export (only when the clock has been set by NTP) */
 	now = hf_time();
 	if (now >= (60*60*24*365)) {
-		struct tm tm;
+		struct tm *tm;
 		time_t loc = now + (time_t) c->tz * 60 * 60;
 
-		gmtime_r(&now, &tm);
-		snprintf(dt, sizeof(dt), "%04d-%02d-%02dT%02d:%02d:%02dZ",
-			tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday, tm.tm_hour, tm.tm_min, tm.tm_sec);
-		jw_str(&w, "datetime_utc", dt);
-		gmtime_r(&loc, &tm);
-		snprintf(dt, sizeof(dt), "%04d-%02d-%02dT%02d:%02d:%02d%c%02d:00",
-			tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday, tm.tm_hour, tm.tm_min, tm.tm_sec,
-			c->tz < 0 ? '-' : '+', c->tz < 0 ? -c->tz : c->tz);
-		jw_str(&w, "datetime", dt);
+		tm = gmtime(&now);
+		if (tm != NULL) {
+			snprintf(dt, sizeof(dt), "%04d-%02d-%02dT%02d:%02d:%02dZ",
+				tm->tm_year + 1900, tm->tm_mon + 1, tm->tm_mday, tm->tm_hour, tm->tm_min, tm->tm_sec);
+			jw_str(&w, "datetime_utc", dt);
+		} else {
+			jw_str(&w, "datetime_utc", "");
+			jw_str(&w, "datetime_note", "time conversion failed");
+		}
+		tm = gmtime(&loc);
+		if (tm != NULL) {
+			snprintf(dt, sizeof(dt), "%04d-%02d-%02dT%02d:%02d:%02d%c%02d:00",
+				tm->tm_year + 1900, tm->tm_mon + 1, tm->tm_mday, tm->tm_hour, tm->tm_min, tm->tm_sec,
+				c->tz < 0 ? '-' : '+', c->tz < 0 ? -c->tz : c->tz);
+			jw_str(&w, "datetime", dt);
+		} else {
+			jw_str(&w, "datetime", "");
+			jw_str(&w, "datetime_note", "time conversion failed");
+		}
 		jw_int(&w, "timestamp", (long) now);
 	} else {
 		jw_str(&w, "datetime", "");

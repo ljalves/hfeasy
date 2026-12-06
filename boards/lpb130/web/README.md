@@ -9,7 +9,7 @@ Restore (for example when "Upgrade customized webpage" broke the web access and
 only `/iweb.html` is still reachable):
 
 1. Open `http://<module>/iweb.html`
-2. In **Upgrade customized webpage**, choose `web/hfeasy-webpage.bin`
+2. In **Upgrade customized webpage**, choose `boards/lpb130/web/hfeasy-webpage.bin`
 3. Once restored, the normal firmware upgrade can be done again.
 
 Tested: restoring this file on a module whose web pages were broken worked.

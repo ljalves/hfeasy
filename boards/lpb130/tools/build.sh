@@ -4,11 +4,11 @@
 # Runs on Linux or WSL (Debian/Ubuntu). No root needed.
 #
 # Usage:
-#   tools/build.sh --setup            download the toolchain and helpers (once)
-#   tools/build.sh                    build
-#   tools/build.sh --name NAME.bin    build, web-upgrade file named NAME.bin
+#   boards/lpb130/tools/build.sh --setup            download toolchain/helpers (once)
+#   boards/lpb130/tools/build.sh                    build
+#   boards/lpb130/tools/build.sh --name NAME.bin    custom web-upgrade filename
 #
-# Output (in projects/build_lpxx30/):
+# Output (in build/lpb130/):
 #   HFEASY.bin           serial upload image
 #   HFEASY_UPGRADE.bin   web upload image (or NAME.bin with --name)
 #
@@ -18,7 +18,8 @@
 # Notes:
 #  - The build is done in a temporary copy: the SDK makefiles break on paths
 #    containing spaces (ex: "C:\Source Dev\...", seen as /mnt/c/Source Dev/...).
-#  - tools/gen_upgrade_bin and tools/imgpkt are 32bit x86 Linux binaries; if
+#  - boards/common/tools/gen_upgrade_bin and boards/lpb130/tools/imgpkt are
+#    32bit x86 Linux binaries; if
 #    the system cannot run them natively, the i386 libc downloaded by --setup
 #    is used.
 
@@ -31,7 +32,7 @@ DEB_POOL=http://deb.debian.org/debian/pool/main
 HOST="$TOOLS_DIR/host"
 I386="$TOOLS_DIR/i386"
 
-REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
 SETUP=0
 SONGS=0
 UPGRADE_NAME=HFEASY_UPGRADE.bin
@@ -84,7 +85,7 @@ setup() {
 		rm -f "$TOOLS_DIR/gcc.tar.bz2"
 	fi
 	if [ ! -e /lib/ld-linux.so.2 ] && [ ! -x "$I386/usr/lib32/ld-linux.so.2" ]; then
-		echo "== installing 32bit loader (for tools/gen_upgrade_bin)"
+		echo "== installing 32bit loader (for gen_upgrade_bin)"
 		fetch_deb g/glibc libc6-i386 "$I386"
 	fi
 	echo "== setup done in $TOOLS_DIR"
@@ -94,22 +95,22 @@ setup() {
 
 CROSS="$TOOLS_DIR/$GCC_NAME/bin/arm-none-eabi-"
 if [ ! -x "${CROSS}gcc" ]; then
-	echo "toolchain not found in $TOOLS_DIR: run 'tools/build.sh --setup' first" >&2
+	echo "toolchain not found in $TOOLS_DIR: run 'boards/lpb130/tools/build.sh --setup' first" >&2
 	exit 1
 fi
-command -v make >/dev/null || { echo "make not found: run 'tools/build.sh --setup'" >&2; exit 1; }
+command -v make >/dev/null || { echo "make not found: run 'boards/lpb130/tools/build.sh --setup'" >&2; exit 1; }
 
 # --- build in a temporary copy (no spaces in the path) ---
 WORK="$(mktemp -d /tmp/hfeasy-build.XXXXXX)"
 trap 'rm -rf "$WORK"' EXIT
 echo "== building in $WORK"
-(cd "$REPO" && tar --exclude=.git --exclude=projects/build_lpxx30 -cf - .) | tar -C "$WORK" -xf -
-chmod +x "$WORK/tools/gen_upgrade_bin" "$WORK/tools/imgpkt"
+(cd "$REPO" && tar --exclude=.git --exclude=./build -cf - .) | tar -C "$WORK" -xf -
+chmod +x "$WORK/boards/common/tools/gen_upgrade_bin" "$WORK/boards/lpb130/tools/imgpkt"
 
 # the default target also runs gen_upgrade_bin, which may not run natively here:
 # only the application image is needed from make, we package it ourselves.
-( cd "$WORK" && make CROSS_COMPILE="$CROSS" BUZZER_SONGS=$SONGS > "$WORK/make.log" 2>&1 ) || true
-BIN="$WORK/projects/build_lpxx30/HFEASY.bin"
+( cd "$WORK" && make BOARD=lpb130 CROSS_COMPILE="$CROSS" BUZZER_SONGS=$SONGS > "$WORK/make.log" 2>&1 ) || true
+BIN="$WORK/build/lpb130/HFEASY.bin"
 # The image (.text + initialised .data, i.e. HFEASY.bin) must fit in the code
 # area of the module (FLASH region of the linker script, 588K). The linker only
 # checks .text: a larger image links fine but is silently refused by the
@@ -130,8 +131,8 @@ fi
 PKG="$WORK/pkg"
 mkdir -p "$PKG"
 cp "$BIN" "$PKG/HFEASY.bin"
-cp "$WORK/tools/gen_upgrade_bin" "$PKG/gen_upgrade_bin"
-cp "$WORK/tools/imgpkt" "$PKG/imgpkt.real"
+cp "$WORK/boards/common/tools/gen_upgrade_bin" "$PKG/gen_upgrade_bin"
+cp "$WORK/boards/lpb130/tools/imgpkt" "$PKG/imgpkt.real"
 if [ -x "$I386/usr/lib32/ld-linux.so.2" ]; then
 	LD="$I386/usr/lib32/ld-linux.so.2 --library-path $I386/usr/lib32"
 	printf '#!/bin/sh\nexec %s %s/imgpkt.real "$@"\n' "$LD" "$PKG" > "$PKG/imgpkt"
@@ -149,7 +150,7 @@ if [ "$UPSIZE" -gt $((372*1024)) ]; then
 	exit 1
 fi
 
-OUT="$REPO/projects/build_lpxx30"
+OUT="$REPO/build/lpb130"
 mkdir -p "$OUT"
 cp "$BIN" "$OUT/HFEASY.bin"
 cp "$PKG/HFEASY_UPGRADE.bin" "$OUT/$UPGRADE_NAME"
