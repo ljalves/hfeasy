@@ -56,15 +56,6 @@ After flashing hfeasy, open web page:
 
 # Building
 
-Linux or WSL (Debian/Ubuntu), no root needed. From the repository root:
-
-```
-bash boards/lpb130/tools/build.sh --setup     # once: arm-none-eabi-gcc 7-2018-q2, make, 32bit loader
-bash boards/lpb130/tools/build.sh             # build
-bash boards/lpb130/tools/build.sh --name HFEASY_WEB_UPGRADE_LPB130_V11.bin   # custom name for the web upgrade file
-bash boards/lpb130/tools/build.sh --songs   # with the buzzer melodies (they do not fit the LPB130 flash: the size check fails there; for other modules)
-```
-
 Select the board for a Makefile build:
 
 ```
@@ -82,7 +73,23 @@ Output in `build/lpb130/`:
 
 Intermediate build artifacts are stored in `build/obj_${BOARD}/`.
 
+
+
+# Aternative auto-build for lpb130
+
+Linux or WSL (Debian/Ubuntu), no root needed. From the repository root:
+
+```
+bash boards/lpb130/tools/build.sh --setup     # once: arm-none-eabi-gcc 7-2018-q2, make, 32bit loader
+bash boards/lpb130/tools/build.sh             # build
+bash boards/lpb130/tools/build.sh --name HFEASY_WEB_UPGRADE_LPB130_V11.bin   # custom name for the web upgrade file
+bash boards/lpb130/tools/build.sh --songs   # with the buzzer melodies (they do not fit the LPB130 flash: the size check fails there; for other modules)
+```
+
+
 Tools are installed in `~/.hfeasy-tools` (override with `HFEASY_TOOLS`). The build runs in a temporary copy, so a repository path containing spaces is fine.
+
+
 # Firmware
 * [Releases](https://github.com/ljalves/hfeasy/releases/)
 
