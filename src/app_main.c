@@ -46,6 +46,7 @@ int USER_FUNC app_main(void)
 	dimmer_init();
 	buzzer_init();
 	timer_init();
+	export_init();
 	httpd_init();
 	mqttcli_init();
 	return 1;

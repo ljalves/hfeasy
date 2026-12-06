@@ -183,7 +183,7 @@ static void USER_FUNC httpd_page_firmware(char *url, char *rsp)
 
 static const char *main_page =
 	"<!DOCTYPE html><html><head><title>HFeasy v%d.%d</title><link rel=\"stylesheet\" href=\"/styles.css\"></head><body>"\
-	"<h1>HFeasy v%d.%d</h1><hr>"\
+	"<h1>HFeasy v%d.%d</h1><small>build " __DATE__ " " __TIME__ "</small><hr>"\
 	"<button id=\"btn_on\">ON</button>"\
 	"<button id=\"btn_off\">OFF</button>"\
 	"<hr>"\
@@ -197,7 +197,10 @@ static const char *main_page =
 	"<tr><td><a href=\"timer\">Timers</a>"\
 	"<tr><td><a href=\"status\">Status</a>"\
 	"<tr><td><a href=\"log\">Logs</a>"\
-	"<tr><td><a href=\"iweb.html\">Upgrade</a>"\
+	"<tr><td><a href=\"export\" id=\"exp\" download=\"hfeasy-config.json\">Export config</a>"\
+	"<tr><td><a href=\"import\">Import config</a>"\
+	"<tr><td><a href=\"webexport\">Export module web pages</a>"\
+	"<tr><td><a href=\"upgrade\">Upgrade</a>"\
 	"<tr><td><a href=\"hf\">HF</a>"\
 	"</table>"\
 	"<hr><form action=\"save\" method=\"GET\"><input type=\"submit\" value=\"Save changes to flash and restart\" name=\"save\"></form>"\
@@ -207,6 +210,9 @@ static const char *main_page =
 	"const boff = document.getElementById('btn_off');"\
 	"bon.addEventListener('click', async _ => { try { const response = await fetch('/state?sw=255', {method: 'get'}); } catch(err) { console.error(`Error: ${err}`); }});"\
 	"boff.addEventListener('click', async _ => { try { const response = await fetch('/state?sw=0', {method: 'get'}); } catch(err) { console.error(`Error: ${err}`); }});"\
+		"document.getElementById('exp').onclick=async e=>{e.preventDefault();try{const t=await(await fetch('/export')).text(),j=JSON.parse(t),d=new Date(),q=k=>(''+k).padStart(2,0);"\
+	"const s=(j.datetime||'').slice(0,19).replace(/[-:]/g,'').replace('T','-')||''+d.getFullYear()+q(d.getMonth()+1)+q(d.getDate())+'-'+q(d.getHours())+q(d.getMinutes())+q(d.getSeconds());"\
+	"const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([t]));a.download='hfeasy-config_'+((j.hfeasy||{}).friendly_name||'hfeasy').replace(/[^\\w-]/g,'_')+'_'+s+'.json';a.click()}catch(x){alert('Export failed: '+x)}};"\
 	"</script>"\
 	"</body></html>";
 
@@ -219,6 +225,20 @@ static void USER_FUNC httpd_page_main(char *url, char *rsp)
 
 }
 
+static const char *upgrade_page =
+	"<!DOCTYPE html><html><head><title>HFeasy v%d.%d</title><link rel=\"stylesheet\" href=\"/styles.css\"></head><body>"\
+	"<h1>Upgrade</h1><hr><a href=\"/\">Go back</a><br><br>"\
+	"Normal upgrade: <a href=\"/iweb.html\">/iweb.html</a>, <i>Upgrade software</i> (the <i>*_UPGRADE.bin</i> file).<br><br>"\
+	"<b style=\"color:red\">Upgrade customized webpage</b>: it replaces the default upgrade page of the module. "\
+	"<b>A wrong file can make the device inaccessible</b> (only /iweb.html may remain reachable). Do not use it unless you know what you are doing. "\
+	"Export the current pages first: <a href=\"/webexport\">export</a>.<br><br>"\
+	"<a href=\"/iweb.html\">Continue</a>"\
+	"</body></html>";
+
+static void USER_FUNC httpd_page_upgrade(char *url, char *rsp)
+{
+	snprintf(rsp, HTTPD_MAX_PAGE_SIZE - 200, upgrade_page, HFEASY_VERSION_MAJOR, HFEASY_VERSION_MINOR);
+}
 static const char *config_page =
 	"<!DOCTYPE html><html><head><title>HFeasy v%d.%d</title><link rel=\"stylesheet\" href=\"/styles.css\"></head><body>"\
 	"<h1>HFeasy config page</h1><hr>"\
@@ -751,7 +771,8 @@ static const char *log_page =
   "</body></html>";
 
 
-#define LOG_BUF_SIZE 1024
+/* log shown in /log: must fit in the 4KB http buffer with header + html (see httpd.h) */
+#define LOG_BUF_SIZE 3072
 static char *log_buf = NULL;
 
 void USER_FUNC log_printf(const char *fmt, ...)
@@ -806,7 +827,7 @@ void USER_FUNC log_printf(const char *fmt, ...)
 
 static void USER_FUNC httpd_page_log(char *url, char *rsp)
 {
-	sprintf(rsp, log_page, HFEASY_VERSION_MAJOR, HFEASY_VERSION_MINOR,
+	snprintf(rsp, HTTPD_MAX_PAGE_SIZE - 200, log_page, HFEASY_VERSION_MAJOR, HFEASY_VERSION_MINOR,
 					HFEASY_VERSION_MAJOR, HFEASY_VERSION_MINOR,
 					log_buf);
 }
@@ -1027,5 +1048,6 @@ void USER_FUNC config_init(void)
 	httpd_add_page("/status", httpd_page_status, NULL);
 	httpd_add_page("/log", httpd_page_log, NULL);
 	httpd_add_page("/save", httpd_page_save, NULL);
+	httpd_add_page("/upgrade", httpd_page_upgrade, NULL);
 	httpd_add_page("/at", httpd_page_at, NULL);
 }

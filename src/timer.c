@@ -68,6 +68,16 @@ static const char* const MONTHS_ARR[] = { "FOO", "JAN", "FEB", "MAR", "APR", "MA
 void cron_parse_expr(const char* expression, cron_expr* target, const char** error);
 time_t cron_next(cron_expr* expr, time_t date);
 
+/* The SDK gettimeofday() is built with a 2x32bit struct timeval, whereas
+ * newlib's time_t is 64bit: newlib's time() then reads tv_usec as the upper
+ * 32 bits of the seconds and returns garbage. Read the seconds directly. */
+time_t USER_FUNC hf_time(void)
+{
+	int32_t tv[4] = {0, 0, 0, 0};
+
+	gettimeofday((struct timeval *) tv, NULL);
+	return (time_t) tv[0];
+}
 static void USER_FUNC sec2time(time_t seconds, int *time)
 {
 		time[0] = seconds % 60;
@@ -117,7 +127,7 @@ static void USER_FUNC httpd_page_ntp(char *url, char *rsp)
 	char tz_s[5], now_s[50], ntpip[50], *words[5] = {NULL};
 	int ntpsync = 0, en = 0;
 	
-	time_t now = time(NULL);
+	time_t now = hf_time();
 
 /* LPXX00 SDK sets time in UTC+8 */
 #if defined(__LPXX00__)
@@ -225,14 +235,43 @@ static void USER_FUNC httpd_page_ntp(char *url, char *rsp)
 	ctime(&now), tz_s, en ? "checked" : "", ntpip, ntpsync);
 }	
 
+void USER_FUNC timer_cron_get(struct hfeasy_config *cfg, char *out)
+{
+	int i;
+
+	strncpy(out, cfg->cron, 99);
+	out[99] = '\0';
+	if (strlen(out) == 99) {
+		/* the flash may hold anything there if it was written by an older firmware */
+		for (i = 0; i < 199 && cfg->cron_more[i] != '\0'; i++) {
+			unsigned char ch = (unsigned char) cfg->cron_more[i];
+			if (ch != '\r' && ch != '\n' && (ch < 0x20 || ch > 0x7e))
+				break;
+			out[99 + i] = ch;
+		}
+		out[99 + i] = '\0';
+	}
+}
+
+void USER_FUNC timer_cron_set(struct hfeasy_config *cfg, const char *s)
+{
+	size_t n = strlen(s);
+
+	memset(cfg->cron, 0, sizeof(cfg->cron));
+	memset(cfg->cron_more, 0, sizeof(cfg->cron_more));
+	strncpy(cfg->cron, s, 99);
+	if (n > 99)
+		strncpy(cfg->cron_more, s + 99, sizeof(cfg->cron_more) - 1);
+}
+
 static time_t parse_crontab(void)
 {
 	struct hfeasy_state *state = config_get_state();
 	struct hfeasy_timer *tmr = state->timers;
 	char *t, *a;
-	char *buf = hfmem_malloc(100);
+	char *buf = hfmem_malloc(TIMER_CRON_MAX);
 	const char *err = NULL;
-	time_t ret = 0, next, now = time(NULL);
+	time_t ret = 0, next, now = hf_time();
 	int i;
 
 	/* cleanup */
@@ -247,7 +286,7 @@ static time_t parse_crontab(void)
 	
 	state->timers = NULL;
 	
-	strncpy(buf, state->cfg.cron, 99);
+	timer_cron_get(&state->cfg, buf);
 	t = strtok(buf, "\r\n");
 	while (t != NULL) {
 		a = strchr(t, ':');
@@ -312,17 +351,24 @@ static const char *timer_page =
 	"<input type=\"submit\" value=\"Apply\"></form>"\
 	"<hr>"\
 	"<h2>crontab</h2>"\
-	"<form action=\"timer\" method=\"GET\">"\
+	"<form action=\"timer\" method=\"POST\">"\
 	"System time: %s<br>Next action:%s<br>"\
-	"<textarea rows=\"4\" cols=\"60\" name=\"cron\">%s</textarea>"\
+	"<textarea rows=\"8\" cols=\"60\" name=\"cron\">%s</textarea>"\
 	"<br><input type=\"submit\" value=\"Apply\"></form>"\
 	"<br><p>Syntax: seconds minutes hours day month day_of_week :action<br>"\
 	"Supported actions: on off tog on,brightness<br>"\
+	"Day of week: 0 or 7 = Sunday, 1 = Monday... Lists (5,17) and ranges (1-5) work.<br>"\
+	"<b>Times are UTC + the timezone of the NTP page</b>: set it to 0 to write the crontab in UTC.<br>"\
 	"Examples:<br>"\
-	"0 0 20 * * * :on -- turn on everyday at 20h00<br>"
-	"0 30 7 * * 1-5 :on -- turn off from Mon to Fri at 7h30<br>"
-	"* */5 * * * * :tog -- toggle every 5 minutes<br>"
-	"0 0 19 * * * :on,40 -- turn on dimmer with 40 brightness at 19h00</p>"
+	"0 0 20 * * * :on -- turn on everyday at 20h00<br>"\
+	"0 30 7 * * 1-5 :on -- turn on from Mon to Fri at 7h30<br>"\
+	"* */5 * * * * :tog -- toggle every 5 minutes<br>"\
+	"0 0 19 * * * :on,40 -- turn on dimmer with 40 brightness at 19h00<br>"\
+	"<br>Mon to Fri, on from 5h to 9h and from 17h to 22h:<br>"\
+	"0 0 5 * * 1-5 :on<br>0 0 9 * * 1-5 :off<br>0 0 17 * * 1-5 :on<br>0 0 22 * * 1-5 :off<br>"\
+	"<br>Sat and Sun, on from 8h to 11h and from 17h to 23h59:<br>"\
+	"0 0 8 * * 6,0 :on<br>0 0 11 * * 6,0 :off<br>0 0 17 * * 6,0 :on<br>0 59 23 * * 6,0 :off<br>"\
+	"<br>The crontab is limited to 99 characters.</p>"\
 	"</body></html>";
 
 
@@ -331,14 +377,15 @@ static void USER_FUNC httpd_page_timer(char *url, char *rsp)
 	struct hfeasy_state *state = config_get_state();
 	struct hfeasy_config *cfg = &state->cfg;
 	struct hfeasy_timer *tmr = state->timers;
-	char tmp[100], var[10], now_s[40], next_s[40];
+	static char tmp[TIMER_CRON_MAX + 4], cron_s[TIMER_CRON_MAX];
+	char var[10], now_s[40], next_s[40];
 	int ret;
 
 	/* i:timer, j:0=s,1=m,2=h */
 	int i, j, cd[2][3];
 	
 	time_t next = 0;
-	time_t now = time(NULL);
+	time_t now = hf_time();
 	
 	for (i = 0; i < 2; i++) {
 		for (j = 0; j < 3; j++) {
@@ -379,7 +426,7 @@ static void USER_FUNC httpd_page_timer(char *url, char *rsp)
 	
 	ret = httpd_arg_find(url, "cron", tmp);
 	if (ret == 1) {
-		strncpy(state->cfg.cron, tmp, 99);
+		timer_cron_set(&state->cfg, tmp);
 		next = parse_crontab();
 	} else {
 		next = 0;
@@ -396,13 +443,47 @@ static void USER_FUNC httpd_page_timer(char *url, char *rsp)
 		}
 	}
 	
+	timer_cron_get(&state->cfg, cron_s);
 	strcpy(now_s, ctime(&now));
 	strcpy(next_s, ctime(&next));
 	
 	snprintf(rsp, HTTPD_MAX_PAGE_SIZE, timer_page, HFEASY_VERSION_MAJOR, HFEASY_VERSION_MINOR,
-			cd[0][2], cd[0][1], cd[0][0], cd[1][2], cd[1][1], cd[1][0], now_s, next_s, state->cfg.cron);
+			cd[0][2], cd[0][1], cd[0][0], cd[1][2], cd[1][1], cd[1][0], now_s, next_s, cron_s);
 }	
 
+
+/* The crontab is loaded by the timer thread, not at boot: it waits for the
+ * first NTP sync, but never longer than CRON_NTP_WAIT_SEC, and not at all if
+ * NTP is disabled. Cron actions are only executed while the clock is valid. */
+#define CRON_NTP_WAIT_SEC	120
+#define CRON_MIN_VALID_TIME	(60*60*24*365)
+
+static volatile int cron_inited = 0;
+static volatile int cron_reload = 0;
+
+/* ask the timer thread to (re)load the crontab from the config */
+void USER_FUNC timer_cron_changed(void)
+{
+	cron_reload = 1;
+}
+
+static int USER_FUNC ntp_is_enabled(void)
+{
+	char cmd[40], *words[5] = {NULL};
+
+	strcpy(cmd, "AT+NTPEN");
+	if (at_cmd(cmd, words, 3, 39) > 0 && words[1] != NULL)
+		return strcmp(words[1], "on") == 0;
+	/* unknown: behave as if it was enabled */
+	return 1;
+}
+
+static void USER_FUNC cron_start(const char *why)
+{
+	log_printf("[INFO,cron]: %s, starting cron", why);
+	parse_crontab();
+	cron_inited = 1;
+}
 
 static void USER_FUNC timer_thread(void *opaque)
 {
@@ -410,6 +491,7 @@ static void USER_FUNC timer_thread(void *opaque)
 	time_t now;
 	struct hfeasy_timer *tmr;
 	int i;
+	int ntp_checked = 0;
 	
 	while (1) {
 		msleep(1000);
@@ -445,12 +527,33 @@ static void USER_FUNC timer_thread(void *opaque)
 			}
 		}
 		/* crontab */
-		now = time(NULL);
+		now = hf_time();
 		
-		/* test if ntp has sync'ed */
-		if (now < (60*60*24*365))
+		/* crontab requested by an import */
+		if (cron_reload) {
+			cron_reload = 0;
+			parse_crontab();
+			cron_inited = 1;
+		}
+
+		/* init the cron timers (once) */
+		if (!cron_inited) {
+			unsigned int uptime = hfsys_get_time() / 1000;
+
+			if (now >= CRON_MIN_VALID_TIME) {
+				cron_start("ntp sync'ed");
+			} else if (!ntp_checked && uptime >= 5) {
+				ntp_checked = 1;
+				if (!ntp_is_enabled())
+					cron_start("ntp disabled, not waiting");
+			} else if (uptime >= CRON_NTP_WAIT_SEC) {
+				cron_start("no ntp sync, giving up waiting");
+			}
+		}
+
+		/* actions are only executed with a valid clock */
+		if (now < CRON_MIN_VALID_TIME)
 			continue;
-		
 		/* LPXX00 SDK sets time in UTC+8 */
 #if defined(__LPXX00__)
 		if (now > 8*60*60)
@@ -521,7 +624,7 @@ void USER_FUNC timer_init(void)
 					"timer", 512, state, HFTHREAD_PRIORITIES_LOW, NULL, NULL) != HF_SUCCESS) {
 		u_printf("timer thread create failed!\n");
 	}
-	parse_crontab();
+	/* cron timers are parsed by the timer thread once NTP has sync'ed */
 	httpd_add_page("/timer", httpd_page_timer, NULL);
 	httpd_add_page("/ntp", httpd_page_ntp, NULL);
 }
