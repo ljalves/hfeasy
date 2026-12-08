@@ -129,7 +129,7 @@ int at_cmd(char *cmd, char **words, int nrwords, int maxlen);
 
 struct hfeasy_state* USER_FUNC config_get_state(void);
 
-void USER_FUNC log_printf(const char *fmt, ...);
+void USER_FUNC log_printf(int level, const char *module, const char *fmt, ...);
 
 
 #endif

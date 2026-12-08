@@ -135,9 +135,17 @@ int hf_gpio_fid_to_pid_map_table[HFM_MAX_FUNC_CODE]=
 	HFM_NOPIN,	//HFGPIO_F_JTAG_TMS
 	HFM_NOPIN,		//HFGPIO_F_USBDP
 	HFM_NOPIN,		//HFGPIO_F_USBDM
-	HFM_NOPIN, //HF_M_PIN(39),	//HFGPIO_F_UART0_TX
+#ifdef HFEASY_LOG_UART
+	HF_M_PIN(39),	//HFGPIO_F_UART0_TX
+#else
+	HFM_NOPIN, 		//HFGPIO_F_UART0_TX
+#endif
 	HFM_NOPIN, //HF_M_PIN(40),	//HFGPIO_F_UART0_RTS
-	HFM_NOPIN, //HF_M_PIN(41),	//HFGPIO_F_UART0_RX
+#ifdef HFEASY_LOG_UART
+	HF_M_PIN(41),	//HFGPIO_F_UART0_RX
+#else
+	HFM_NOPIN,		//HFGPIO_F_UART0_RX
+#endif
 	HFM_NOPIN, //HF_M_PIN(42),	//HFGPIO_F_UART0_CTS
 	
 	HF_M_PIN(27),	//HFGPIO_F_SPI_MISO
@@ -276,6 +284,8 @@ int hf_gpio_fid_to_pid_map_table[HFM_MAX_FUNC_CODE]=
 #else
 #error "platform not supported"
 #endif
+
+#define GPIO_BUTTON_THREAD_STACK_SIZE (128)
 
 const int *gpio = NULL;
 
@@ -460,6 +470,7 @@ static void USER_FUNC switch_irqhandler_push(uint32_t arg1, uint32_t arg2)
 void button_handler(void)
 {
 	while(1) {
+		STACK_MONITOR("button_handler", GPIO_BUTTON_THREAD_STACK_SIZE);
 		if (irq_flag & 1) {
 			hftimer_start(debounce_timer);
 			irq_flag &= ~1;
@@ -483,20 +494,20 @@ void USER_FUNC hfeasy_gpio_init(void)
 
 	module_type = state->cfg.gpio_config[CONFIG_GPIO_MODULE];
 	if (module_type > NR_MODULES) {
-		log_printf("gpio: invalid module (%d)", module_type);
+		log_printf(LOG_ERROR, "gpio", "invalid module (%d)", module_type);
 		return;
 	}
 
 	gpio = gpio_module_types[module_type];
 	if (gpio == NULL) {
-		log_printf("gpio: gpio map for this module not supported\n");
+		log_printf(LOG_ERROR, "gpio", "gpio map for this module not supported");
 		return;
 	}
 
 	/* init pin mapping */
 	for (i = 0; i < CONFIG_GPIO_MODULE; i++) {
 		if (state->cfg.gpio_config[i] > gpio_module_nrpins[module_type]) {
-			log_printf("gpio: pin %d at func_id %d out of range (1~%d)",
+			log_printf(LOG_ERROR, "gpio", "pin %d at func_id %d out of range (1~%d)",
 								state->cfg.gpio_config[i], i, gpio_module_nrpins[module_type]);
 			state->cfg.gpio_config[i] = 0;
 		}		
@@ -510,7 +521,7 @@ void USER_FUNC hfeasy_gpio_init(void)
 
 	/* check pin mapping */
 	if (hfgpio_fmap_check(module_type) != 0) {
-		log_printf("gpio: gpio map check error");
+		log_printf(LOG_ERROR, "gpio", "gpio map check error");
 		return;
 	}
 	
@@ -520,9 +531,9 @@ void USER_FUNC hfeasy_gpio_init(void)
 		if (hfgpio_configure_fpin_interrupt(GPIO_SWITCH_TOGGLE,
 					HFM_IO_TYPE_INPUT | HFPIO_IT_EDGE | HFPIO_PULLUP,
 					switch_irqhandler_toggle, 1) != HF_SUCCESS)
-			log_printf("func: switch_toggle irq fail");
+			log_printf(LOG_ERROR, "gpio", "func: switch_toggle irq fail");
 		state->func_state |= FUNC_BTN_TOG;
-		log_printf("func: switch_toggle inited");
+		log_printf(LOG_DEBUG, "gpio", "func: switch_toggle inited");
 	}
 
 	if (hf_gpio_fid_to_pid_map_table[GPIO_SWITCH_PUSH] != HFM_NOPIN) {
@@ -530,23 +541,23 @@ void USER_FUNC hfeasy_gpio_init(void)
 		if (hfgpio_configure_fpin_interrupt(GPIO_SWITCH_PUSH,
 					HFM_IO_TYPE_INPUT | HFPIO_IT_FALL_EDGE | HFPIO_PULLUP,
 					switch_irqhandler_push, 1) != HF_SUCCESS)
-			log_printf("func: switch_push irq fail");
-		log_printf("func: switch_push inited");
+			log_printf(LOG_ERROR, "gpio", "func: switch_push irq fail");
+		log_printf(LOG_DEBUG, "gpio", "func: switch_push inited");
 		state->func_state |= FUNC_BTN_PUSH;
 	}
 	
 	debounce_timer = hftimer_create("debouncer", state->cfg.debounce_time, false, HFTIMER_ID_DEBOUNCE, debounce_timer_handler, 0);
 	if (debounce_timer == NULL) {
-		log_printf("gpio: error creating debounce timer");
+		log_printf(LOG_ERROR, "gpio", "gpio: error creating debounce timer");
 	}
 	recovery_timer = hftimer_create("recovery", state->cfg.recovery_time, false, HFTIMER_ID_RECOVERY, recovery_timer_handler, 0);
 	if (recovery_timer == NULL) {
-		log_printf("gpio: error creating recovery timer");
+		log_printf(LOG_ERROR, "gpio", "gpio: error creating recovery timer");
 	}
 
 	if (state->func_state & FUNC_BTN_PUSH) {
-		if(hfthread_create((PHFTHREAD_START_ROUTINE)button_handler, "button_handler", 128, NULL, HFTHREAD_PRIORITIES_LOW, NULL, NULL) != HF_SUCCESS) {
-			log_printf("error starting button_handler thread\r\n");
+		if(hfthread_create((PHFTHREAD_START_ROUTINE) button_handler, "button_handler", GPIO_BUTTON_THREAD_STACK_SIZE / 4, NULL, HFTHREAD_PRIORITIES_LOW, NULL, NULL) != HF_SUCCESS) {
+			log_printf(LOG_ERROR, "gpio", "error starting button_handler thread");
 		}
 	}
 	

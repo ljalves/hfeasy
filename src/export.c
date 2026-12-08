@@ -89,7 +89,14 @@ static void USER_FUNC jw_close(struct jw *w)
  * Commands that fail or are unsupported are exported as an empty string. */
 static void USER_FUNC jw_at(struct jw *w, const char *key, const char *cmd)
 {
-	char tmp[32], ans[200], *v = "", *e;
+	char *tmp, *ans, *v = "", *e;
+
+	tmp = hfeasy_malloc(32 + 200);
+	if (tmp == NULL) {
+		log_printf(LOG_ERROR, "export", "tmp@jw_at malloc fail");
+		return;
+	}
+	ans = tmp + 32;
 
 	snprintf(tmp, sizeof(tmp) - 1, "AT+%s\r\n", cmd);
 	memset(ans, 0, sizeof(ans));
@@ -105,6 +112,7 @@ static void USER_FUNC jw_at(struct jw *w, const char *key, const char *cmd)
 		}
 	}
 	jw_str(w, key, v);
+	hfeasy_free(tmp);
 }
 
 enum { F_STR, F_U8, F_U16, F_U32, F_INT, F_TIME, F_CRON };
@@ -168,7 +176,7 @@ static void USER_FUNC httpd_page_export(char *url, char *rsp)
 	struct hfeasy_state *state = config_get_state();
 	struct hfeasy_config *c = &state->cfg;
 	struct jw w;
-	static char cronbuf[TIMER_CRON_MAX];
+	char *cronbuf;
 	unsigned int i;
 	time_t now;
 	char dt[40];
@@ -177,6 +185,12 @@ static void USER_FUNC httpd_page_export(char *url, char *rsp)
 	w.len = 0;
 	w.max = HTTPD_MAX_PAGE_SIZE - 200;
 	rsp[0] = '\0';
+
+	cronbuf = hfeasy_malloc(TIMER_CRON_MAX);
+	if (cronbuf == NULL) {
+		log_printf(LOG_ERROR, "export", "cronbuf@httpd_page_export malloc fail");
+		return;
+	}
 
 	jw_open(&w, NULL);
 	jw_str(&w, "format", "hfeasy-config");
@@ -250,6 +264,8 @@ static void USER_FUNC httpd_page_export(char *url, char *rsp)
 	jw_close(&w);
 
 	jw_close(&w);
+
+	hfeasy_free(cronbuf);
 }
 
 /* ------------------------------------------------------------------------
@@ -304,7 +320,7 @@ static int USER_FUNC import_gpio(struct hfeasy_config *c, const char *v)
 static void USER_FUNC httpd_page_importset(char *url, char *rsp)
 {
 	struct hfeasy_state *state = config_get_state();
-	static char v[TIMER_CRON_MAX + 4];
+	char v[TIMER_CRON_MAX + 4];
 	char key[40], net[4];
 	unsigned int i;
 
@@ -384,7 +400,7 @@ static void USER_FUNC httpd_page_importset(char *url, char *rsp)
 			snprintf(cmd, sizeof(cmd) - 1, "AT+%s=%s\r\n", key, v);
 			memset(ans, 0, sizeof(ans));
 			hfat_send_cmd(cmd, strlen(cmd) + 1, ans, sizeof(ans) - 1);
-			log_printf("import AT+%s: %s", key, ans);
+			log_printf(LOG_DEBUG, "export", "import AT+%s: %s", key, ans);
 			if (strncmp(ans, "+ok", 3) == 0) {
 				strcpy(rsp, "ok");
 			} else {

@@ -23,6 +23,8 @@ SOFTWARE.
 
 #include "hfeasy.h"
 
+#define TIMER_THREAD_STACK_SIZE (1024)
+
 #define CRON_MAX_SECONDS 60
 #define CRON_MAX_MINUTES 60
 #define CRON_MAX_HOURS 24
@@ -61,8 +63,8 @@ static const char* const MONTHS_ARR[] = { "FOO", "JAN", "FEB", "MAR", "APR", "MA
                                 (abs(num) < 100000000 ? 8 : \
                                 (abs(num) < 1000000000 ? 9 : 10)))))))))
 
-#define cron_malloc(x) hfmem_malloc(x)
-#define cron_free(x) hfmem_free(x)
+#define cron_malloc(x) hfeasy_malloc(x)
+#define cron_free(x) hfeasy_free(x)
 
 
 void cron_parse_expr(const char* expression, cron_expr* target, const char** error);
@@ -122,11 +124,20 @@ static const char *ntp_config_page =
 static void USER_FUNC httpd_page_ntp(char *url, char *rsp)
 {
 	struct hfeasy_state *state = config_get_state();
-	char tmp[100];
+	char *tmp;
 	int ret;
-	char tz_s[5], now_s[50], ntpip[50], *words[5] = {NULL};
+	char tz_s[5], *now_s, *ntpip, *words[5] = {NULL};
 	int ntpsync = 0, en = 0;
-	
+
+	tmp = hfeasy_malloc(100 + 50*2);
+	if (tmp == NULL) {
+		log_printf(LOG_ERROR, "ntp", "tmp@httpd_page_ntp malloc fail");
+		return;
+	}
+
+	now_s = tmp + 100;
+	ntpip = now_s + 50;
+
 	time_t now = hf_time();
 
 /* LPXX00 SDK sets time in UTC+8 */
@@ -140,10 +151,10 @@ static void USER_FUNC httpd_page_ntp(char *url, char *rsp)
 	strcpy(tmp, "AT+NTPTM");
 	if (at_cmd(tmp, words, 4, 99) > 0) {
 		sprintf(now_s, "%s %s %s", words[1], words[2], words[3]);
-		log_printf("[INFO,ntp]: time %s %s %s %s", words[1], words[2], words[3], words[4]);
+		log_printf(LOG_INFO, "ntp", "time %s %s %s %s", words[1], words[2], words[3], words[4]);
 	} else {
 		strcpy(now_s, "error");
-		log_printf("[INFO,ntp]: error getting time");
+		log_printf(LOG_INFO, "ntp", "error getting time");
 	}
 #endif
 
@@ -166,11 +177,11 @@ static void USER_FUNC httpd_page_ntp(char *url, char *rsp)
 			sprintf(tmp, "AT+NTPSER=%s", ntpip);
 			if (at_cmd(tmp, words, 2, 99)) {
 				if (strcmp(words[1], "Not") == 0)
-					log_printf("[ERROR,ntp]: hostnames not supported (%s), only ip", ntpip);
+					log_printf(LOG_ERROR, "ntp", "hostnames not supported (%s), only ip", ntpip);
 				else
-					log_printf("[INFO,ntp]: ok set server ip=%s", ntpip);
+					log_printf(LOG_INFO, "ntp", "ok set server ip=%s", ntpip);
 			} else {
-				log_printf("[ERROR,ntp]: err setting server ip (%s)", ntpip);
+				log_printf(LOG_ERROR, "ntp", "err setting server ip (%s)", ntpip);
 			}
 		}
 		
@@ -180,9 +191,9 @@ static void USER_FUNC httpd_page_ntp(char *url, char *rsp)
 			ntpsync = atoi(tmp);
 			snprintf(tmp, 49, "AT+NTPRF=%d", ntpsync / 10);
 			if (at_cmd(tmp, words, 1, 99)) {
-				log_printf("[INFO,ntp]: set sync interval to %d minutes", ntpsync);
+				log_printf(LOG_INFO, "ntp", "set sync interval to %d minutes", ntpsync);
 			} else {
-				log_printf("[ERROR,ntp]: error setting sync interval (%d)", ntpsync);
+				log_printf(LOG_ERROR, "ntp", "error setting sync interval (%d)", ntpsync);
 			}
 		}
 
@@ -190,7 +201,7 @@ static void USER_FUNC httpd_page_ntp(char *url, char *rsp)
 		if (ret == 1) {
 			ret = atoi(tmp);
 			if ((ret < -12) || (ret > 12)) {
-				log_printf("[ERROR,ntp]: tz out of range (%d)", ret);
+				log_printf(LOG_ERROR, "ntp", "tz out of range (%d)", ret);
 				ret = 0;
 			}
 			state->cfg.tz = ret;
@@ -201,21 +212,21 @@ static void USER_FUNC httpd_page_ntp(char *url, char *rsp)
 		strcpy(tmp, "AT+NTPSER");
 		if (at_cmd(tmp, words, 2, 99)) {
 			strcpy(ntpip, words[1]);
-			log_printf("[INFO,ntp]: server ip=%d", ntpip);
+			log_printf(LOG_INFO, "ntp", "server ip=%s", ntpip);
 		}
 		
 		/* get sync interval */
 		strcpy(tmp, "AT+NTPRF");
 		if (at_cmd(tmp, words, 2, 99)) {
 			ntpsync = atoi(words[1]) * 10;
-			log_printf("[INFO,ntp]: sync=%d", ntpsync);
+			log_printf(LOG_INFO, "ntp", "sync=%d", ntpsync);
 		}
 
 		/* get enabled/disabled */
 		strcpy(tmp, "AT+NTPEN");
 		if (at_cmd(tmp, words, 2, 99)) {
 			en = strcmp(words[1], "on") == 0 ? 1 : 0;
-			log_printf("[INFO,ntp]: enabled=%d", en);
+			log_printf(LOG_INFO, "ntp", "enabled=%d", en);
 		}
 	}
 	sprintf(tz_s, "%s%d", state->cfg.tz < 0 ? "" : "+", state->cfg.tz);
@@ -223,9 +234,9 @@ static void USER_FUNC httpd_page_ntp(char *url, char *rsp)
 	char *tz;
 	tz = getenv("TZ");
 	if (tz)
-		log_printf("TZ=%s", tz);
+		log_printf(LOG_INFO, "ntp", "TZ=%s", tz);
 	else
-		log_printf("NO TZ");
+		log_printf(LOG_INFO, "ntp", "NO TZ");
 	
 	
 	/* apply tz offset */
@@ -233,6 +244,8 @@ static void USER_FUNC httpd_page_ntp(char *url, char *rsp)
 	
 	snprintf(rsp, 1000, ntp_config_page, HFEASY_VERSION_MAJOR, HFEASY_VERSION_MINOR,
 	ctime(&now), tz_s, en ? "checked" : "", ntpip, ntpsync);
+
+	hfeasy_free(tmp);
 }	
 
 void USER_FUNC timer_cron_get(struct hfeasy_config *cfg, char *out)
@@ -269,20 +282,25 @@ static time_t parse_crontab(void)
 	struct hfeasy_state *state = config_get_state();
 	struct hfeasy_timer *tmr = state->timers;
 	char *t, *a;
-	char *buf = hfmem_malloc(TIMER_CRON_MAX);
+	char *buf;
 	const char *err = NULL;
 	time_t ret = 0, next, now = hf_time();
 	int i;
+
+	buf = hfeasy_malloc(TIMER_CRON_MAX);
+	if (buf == NULL) {
+		log_printf(LOG_ERROR, "crontab", "buf@parse_crontab malloc fail");
+	}
 
 	/* cleanup */
 	i = 0;
 	while (state->timers != NULL) {
 		tmr = state->timers->next;
-		hfmem_free(state->timers);
+		hfeasy_free(state->timers);
 		state->timers = tmr;
 		i++;
 	}
-	//log_printf("[DEBUG,cronparser]: cleaned %d timer(s)", i);
+	//log_printf(LOG_DEBUG, "cron", "cleaned %d timer(s)", i);
 	
 	state->timers = NULL;
 	
@@ -293,14 +311,14 @@ static time_t parse_crontab(void)
 		if (a != NULL)
 			*a++ = '\0';
 
-		tmr = hfmem_malloc(sizeof(struct hfeasy_timer));
+		tmr = hfeasy_malloc(sizeof(struct hfeasy_timer));
 		if (tmr == NULL) {
-			log_printf("[ERROR,cron]: no mem for new cron timer");
+			log_printf(LOG_ERROR, "cron", "no mem for new cron timer");
 		} else {
 		
 			cron_parse_expr(t, &tmr->cron, &err);
 			if (err != NULL) {
-				log_printf("[ERROR, cron]: (%s) %s", t, err);
+				log_printf(LOG_ERROR, "cron", "(%s) %s", t, err);
 			} else {
 				
 				next = cron_next(&tmr->cron, now);
@@ -323,16 +341,16 @@ static time_t parse_crontab(void)
 				} else if (strstr(a, "tog") != NULL) {
 					tmr->flags |= TIMER_TOGGLE;
 				} else {
-					log_printf("[ERROR,cron]: unknown action '%s' on '%s'", a, t);
+					log_printf(LOG_ERROR, "cron", "unknown action '%s' on '%s'", a, t);
 				}
-				log_printf("[INFO,cronparser]: adding cron %s action %s flags 0x%04x", t, a, tmr->flags);
+				log_printf(LOG_INFO, "cron", "adding cron %s action %s flags 0x%04x", t, a, tmr->flags);
 			}
 			tmr->next = state->timers;
 			state->timers = tmr;
 		}
 		t = strtok(NULL, "\r\n");
 	}
-	hfmem_free(buf);
+	hfeasy_free(buf);
 	return ret;
 }
 
@@ -377,13 +395,23 @@ static void USER_FUNC httpd_page_timer(char *url, char *rsp)
 	struct hfeasy_state *state = config_get_state();
 	struct hfeasy_config *cfg = &state->cfg;
 	struct hfeasy_timer *tmr = state->timers;
-	static char tmp[TIMER_CRON_MAX + 4], cron_s[TIMER_CRON_MAX];
-	char var[10], now_s[40], next_s[40];
+	char *tmp, *cron_s;
+	char *var, *now_s, *next_s;
 	int ret;
 
 	/* i:timer, j:0=s,1=m,2=h */
 	int i, j, cd[2][3];
-	
+
+	tmp = hfeasy_malloc(TIMER_CRON_MAX * 2 + 4 + 90);
+	if (tmp == NULL) {
+		log_printf(LOG_ERROR, "timer", "tmp@httpd_page_timer malloc fail");
+		return;
+	}
+	cron_s = tmp + TIMER_CRON_MAX + 4;
+	var = cron_s + TIMER_CRON_MAX;
+	now_s = var + 10;
+	next_s = now_s + 40;
+
 	time_t next = 0;
 	time_t now = hf_time();
 	
@@ -394,7 +422,7 @@ static void USER_FUNC httpd_page_timer(char *url, char *rsp)
 			ret = httpd_arg_find(url, var, tmp);
 			if (ret == 1){
 				cd[i][j] = atoi(tmp);
-				log_printf("timer: got %s=%s/%d ret=%d", var, tmp, cd[i][j], ret);
+				log_printf(LOG_DEBUG, "timer", "got %s=%s/%d ret=%d", var, tmp, cd[i][j], ret);
 			}
 		}
 	}
@@ -412,7 +440,7 @@ static void USER_FUNC httpd_page_timer(char *url, char *rsp)
 				cd[i][j] = 0;
 		}
 	}
-	log_printf("timer: cdoff=%d cdon=%d", cfg->countdown[0], cfg->countdown[1]);
+	log_printf(LOG_DEBUG, "timer", "cdoff=%d cdon=%d", cfg->countdown[0], cfg->countdown[1]);
 
 	
 /* LPXX00 SDK sets time in UTC+8 */
@@ -449,6 +477,8 @@ static void USER_FUNC httpd_page_timer(char *url, char *rsp)
 	
 	snprintf(rsp, HTTPD_MAX_PAGE_SIZE, timer_page, HFEASY_VERSION_MAJOR, HFEASY_VERSION_MINOR,
 			cd[0][2], cd[0][1], cd[0][0], cd[1][2], cd[1][1], cd[1][0], now_s, next_s, cron_s);
+
+	hfeasy_free(tmp);
 }	
 
 
@@ -480,7 +510,7 @@ static int USER_FUNC ntp_is_enabled(void)
 
 static void USER_FUNC cron_start(const char *why)
 {
-	log_printf("[INFO,cron]: %s, starting cron", why);
+	log_printf(LOG_INFO, "cron", "%s, starting cron", why);
 	parse_crontab();
 	cron_inited = 1;
 }
@@ -494,6 +524,7 @@ static void USER_FUNC timer_thread(void *opaque)
 	int ntp_checked = 0;
 	
 	while (1) {
+		STACK_MONITOR("timer", TIMER_THREAD_STACK_SIZE);
 		msleep(1000);
 		
 		for (i = 0; i < 2; i++) {
@@ -521,7 +552,7 @@ static void USER_FUNC timer_thread(void *opaque)
 					if (state->relay_state == (1 - i)) {
 						/* start turn OFF/ON timer */
 						state->countdown[i] = now + state->cfg.countdown[i];
-						//log_printf("turn %s after %lu sec, time = %lu\r\n", (i == 0) ? "OFF" : "ON", state->cfg.countdown[i], state->countdown[i]);
+						//log_printf("turn %s after %lu sec, time = %lu", (i == 0) ? "OFF" : "ON", state->cfg.countdown[i], state->countdown[i]);
 					}
 				}
 			}
@@ -572,7 +603,7 @@ static void USER_FUNC timer_thread(void *opaque)
 			time_t next = cron_next(&tmr->cron, now);
 			if ((now+2) > next) {
 				if ((tmr->flags & TIMER_ACTIVE) == 0) {
-					log_printf("[INFO,cron]: exec, flags 0x%04x", tmr->flags);
+					log_printf(LOG_INFO, "cron", "exec, flags 0x%04x", tmr->flags);
 					
 					/* relay actions */
 					if (state->func_state & FUNC_RELAY) {
@@ -621,7 +652,7 @@ void USER_FUNC timer_init(void)
 
 	/* start timer thread */
 	if (hfthread_create((PHFTHREAD_START_ROUTINE) timer_thread,
-					"timer", 512, state, HFTHREAD_PRIORITIES_LOW, NULL, NULL) != HF_SUCCESS) {
+					"timer", TIMER_THREAD_STACK_SIZE / 4, state, HFTHREAD_PRIORITIES_LOW, NULL, NULL) != HF_SUCCESS) {
 		u_printf("timer thread create failed!\n");
 	}
 	/* cron timers are parsed by the timer thread once NTP has sync'ed */

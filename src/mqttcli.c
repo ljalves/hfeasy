@@ -23,14 +23,23 @@ SOFTWARE.
 
 #include "hfeasy.h"
 #include "mqttlib.h"
+#include <stdarg.h>
 
+#define MAX(a,b) (((a)>(b))?(a):(b))
 
-#define MQTT_TX_BUF_SIZE	1024
-#define MQTT_RX_BUF_SIZE	1024
+#define MQTT_TX_BUF_SIZE   1024
+#define MQTT_RX_BUF_SIZE   1024
 
-#define MQTT_SYNC_DELAY		200 /* ms */
-#define MQTT_PING_PERIOD	30  /* sec */
-#define MQTT_PING_COUNT		(MQTT_PING_PERIOD * (1000 / MQTT_SYNC_DELAY))
+#define MQTT_SYNC_DELAY    200 /* ms */
+#define MQTT_PING_PERIOD   30  /* sec */
+#define MQTT_PING_COUNT	   (MQTT_PING_PERIOD * (1000 / MQTT_SYNC_DELAY))
+#define MQTT_STATUS_PERIOD 60  /* sec */
+#define MQTT_STATUS_COUNT	 (MQTT_STATUS_PERIOD * (1000 / MQTT_SYNC_DELAY))
+
+#define MQTT_MAX_TOPIC_LEN  100
+#define MQTT_MAX_MSG_LEN    100
+
+#define MQTTCLI_THREAD_STACK_SIZE	(1024 + 256)
 
 const char *mqtt_discovery_switch = "{\"name\":\"%s\",\"obj_id\":\"%s\",\"unique_id\":\"%s\","\
 		"\"cmd_t\": \"%s\", \"stat_t\": \"%s\", "\
@@ -61,38 +70,78 @@ static struct mqtt_client mqttcli;
 static uint8_t *txbuf; /* should be large enough to hold multiple whole mqtt messages */
 static uint8_t *rxbuf; /* should be large enough any whole mqtt message expected to be received */
 
-
-
-int USER_FUNC mqttcli_strsub(char *str, char *what, char *with)
+int USER_FUNC mqttcli_get_qos(void)
 {
-	char tmp[100], *p, i;
+	struct hfeasy_state *state = config_get_state();
+	int qos = state->cfg.mqtt_qos;
+
+	switch (state->cfg.mqtt_qos) {
+		default:
+		case 0:
+			qos = MQTT_PUBLISH_QOS_0;
+			break;
+		case 1:
+			qos = MQTT_PUBLISH_QOS_1;
+			break;
+		case 2:
+			qos = MQTT_PUBLISH_QOS_2;
+			break;
+	}
+	return qos;
+}
+
+
+int USER_FUNC mqttcli_strsub(char *str, const char *what, char *with)
+{
+	char *tmp, *p, i;
 	p = strstr(str, what);
 	if (p == NULL)
 		return -1;
+
+	tmp = hfeasy_malloc(strlen(str) + strlen(with) + 1);
+	if (tmp == NULL) {
+		log_printf(LOG_ERROR, "mqttcli", "tmp@mqttcli_strsub malloc failed");
+		return -1;
+	}
 
 	i = p-str;
 	memcpy(tmp, str, i);
 	strcpy(tmp + i, with);
 	strcpy(tmp + i + strlen(with), str + i + strlen(what));
 	strcpy(str, tmp);
+	hfeasy_free(tmp);
 	return 0;
 }
 
 void USER_FUNC mqttcli_get_topic(char *topic, char *prefix, char *sufix)
 {
+	size_t topic_len;
+	const char *prefix_exp = "%prefix%";
+	const char *topic_exp = "%topic%";
+
 	struct hfeasy_state *state = config_get_state();
+
+	topic_len = strlen(state->cfg.mqtt_full_topic) - \
+		strlen(prefix_exp) - strlen(topic_exp) + strlen(sufix) + \
+		MAX(strlen(state->cfg.mqtt_topic), strlen(topic_exp)) + MAX(strlen(prefix), strlen(prefix_exp)) + 1;
+
+	if (topic_len > MQTT_MAX_TOPIC_LEN) {
+		log_printf(LOG_ERROR, "mqttcli", "mqttcli_get_topic topic too long (%d)!!!", topic_len);
+		return;
+	}
 
 	/* get full topic */
 	strcpy(topic, state->cfg.mqtt_full_topic);
 	
 	/* replace %prefix% */
-	mqttcli_strsub(topic, "%prefix%", prefix);
+	mqttcli_strsub(topic, prefix_exp, prefix);
 	
 	/* replace %topic% */
-	mqttcli_strsub(topic, "%topic%", state->cfg.mqtt_topic);
+	mqttcli_strsub(topic, topic_exp, state->cfg.mqtt_topic);
 	
 	/* add suffix */
 	strcat(topic, sufix);
+	return;
 }
 
 
@@ -100,31 +149,42 @@ void publish_callback(void** unused, struct mqtt_response_publish *published)
 {
 	struct hfeasy_state *state = config_get_state();
 	struct hfeasy_config *cfg = &state->cfg;
-	
-	char *topic_name = (char*) hfmem_malloc(published->topic_name_size + 1);
-	char *msg = (char*) hfmem_malloc(published->application_message_size + 1);
-	char *topic = hfmem_malloc(100);
-	if (topic_name == NULL || msg == NULL || topic == NULL) {
-		log_printf("PANIC: publish_callback nomem!!!\r\n");
+
+	char *tmp;
+	char *topic_name;
+	char *msg;
+	char *topic;
+
+	tmp = hfeasy_malloc(published->topic_name_size + 1 + \
+						published->application_message_size + 1 + \
+						MQTT_MAX_TOPIC_LEN);
+	if (tmp == NULL) {
+		log_printf(LOG_ERROR, "mqttcli", "tmp@publish_callback malloc failed");
+		return;
 	}
-	
+
+	topic_name = tmp;
+	msg = topic_name + published->topic_name_size + 1;
+	topic = msg + published->application_message_size + 1;
+
 	memcpy(topic_name, published->topic_name, published->topic_name_size);
 	topic_name[published->topic_name_size] = '\0';
 	memcpy(msg, published->application_message, published->application_message_size);
 	msg[published->application_message_size] = '\0';
-	log_printf("mqtt_sub '%s': %s\n", topic_name, msg);
+	log_printf(LOG_DEBUG, "mqttcli", "received message on topic '%s': %s", topic_name, msg);
 	
 	/* dimmer is setup */
 	if (state->func_state & FUNC_DIMMER) {
 		mqttcli_get_topic(topic, "cmnd", "dimmer");
-		if (strcmp(topic_name, topic) == 0) {
+		if (topic != NULL && strcmp(topic_name, topic) == 0) {
 			leds_ctrl_if(LED_CONFIG_MQTT, "n1f", NULL); /* got data = 1 blink */
 
 			int lvl = atoi(msg);
 			dimmer_set(lvl, RELAY_SRC_MQTT);
 		}
+
 		mqttcli_get_topic(topic, "cmnd", "POWER");
-		if (strcmp(topic_name, topic) == 0) {
+		if (topic != NULL && strcmp(topic_name, topic) == 0) {
 			leds_ctrl_if(LED_CONFIG_MQTT, "n1f", NULL); /* got data = 1 blink */
 			
 			/* set dimmer on/off */
@@ -139,7 +199,7 @@ void publish_callback(void** unused, struct mqtt_response_publish *published)
 	/* relay is setup */
 	if (state->func_state & FUNC_RELAY) {
 		mqttcli_get_topic(topic, "cmnd", "POWER");
-		if (strcmp(topic_name, topic) == 0) {
+		if (topic != NULL && strcmp(topic_name, topic) == 0) {
 			leds_ctrl_if(LED_CONFIG_MQTT, "n1f", NULL); /* got data = 1 blink */
 
 			if (strcmp(cfg->mqtt_on_value, msg) == 0) {
@@ -154,7 +214,7 @@ void publish_callback(void** unused, struct mqtt_response_publish *published)
 	if ((state->func_state & FUNC_LED1) && 
 			(state->cfg.led[0] == LED_CONFIG_TOPIC)) {
 		mqttcli_get_topic(topic, "cmnd", "led1");
-		if (strcmp(topic_name, topic) == 0) {
+		if (topic != NULL && strcmp(topic_name, topic) == 0) {
 			if (strcmp(cfg->mqtt_on_value, msg) == 0) {
 				led_ctrl(0, "n");
 			} else if (strcmp(cfg->mqtt_off_value, msg) == 0) {
@@ -165,7 +225,7 @@ void publish_callback(void** unused, struct mqtt_response_publish *published)
 	if ((state->func_state & FUNC_LED2) && 
 			(state->cfg.led[1] == LED_CONFIG_TOPIC)) {
 		mqttcli_get_topic(topic, "cmnd", "led2");
-		if (strcmp(topic_name, topic) == 0) {
+		if (topic != NULL && strcmp(topic_name, topic) == 0) {
 			if (strcmp(cfg->mqtt_on_value, msg) == 0) {
 				led_ctrl(1, "n");
 			} else if (strcmp(cfg->mqtt_off_value, msg) == 0) {
@@ -173,9 +233,7 @@ void publish_callback(void** unused, struct mqtt_response_publish *published)
 			}
 		}
 	}
-	hfmem_free(topic);
-	hfmem_free(topic_name);
-	hfmem_free(msg);
+	hfeasy_free(tmp);
 }
 
 
@@ -190,6 +248,7 @@ int USER_FUNC mqttcli_connect(void)
 	if (inet_aton(state->cfg.mqtt_server_hostname, &server_addr) == 0) {
 		/* try dns */
 		if (hfnet_gethostbyname(state->cfg.mqtt_server_hostname, &server_addr) != HF_SUCCESS) {
+			log_printf(LOG_ERROR, "mqttcli", "failed to resolve hostname %s", state->cfg.mqtt_server_hostname);
 			return -1;
 		}
 	}
@@ -205,21 +264,22 @@ int USER_FUNC mqttcli_connect(void)
 	
 	tmp = 1;
 	if (setsockopt(fd, SOL_SOCKET, SO_KEEPALIVE, &tmp, sizeof(tmp)) < 0)
-		u_printf("set SO_KEEPALIVE fail\n");
+		log_printf(LOG_DEBUG, "mqttcli", "set SO_KEEPALIVE fail");
 
 	tmp = 60;
 	if (setsockopt(fd, IPPROTO_TCP, TCP_KEEPIDLE, &tmp, sizeof(tmp)) < 0)
-		u_printf("set TCP_KEEPIDLE fail\n");
+		log_printf(LOG_DEBUG, "mqttcli", "set TCP_KEEPIDLE fail");
 
 	tmp = 6;
 	if (setsockopt(fd, IPPROTO_TCP, TCP_KEEPINTVL, &tmp, sizeof(tmp)) < 0)
-		u_printf("set TCP_KEEPINTVL fail\n");
+		log_printf(LOG_DEBUG, "mqttcli", "set TCP_KEEPINTVL fail");
 
 	tmp = 5;
 	if (setsockopt(fd, IPPROTO_TCP, TCP_KEEPCNT, &tmp, sizeof(tmp)) < 0)
-		u_printf("set TCP_KEEPCNT fail\n");
+		log_printf(LOG_DEBUG, "mqttcli", "set TCP_KEEPCNT fail");
 
 	if (connect(fd, (struct sockaddr *) &addr, sizeof(addr)) < 0) {
+		log_printf(LOG_DEBUG, "mqttcli", "failed to connect to %s:%d", state->cfg.mqtt_server_hostname, state->cfg.mqtt_server_port);
 		close(fd);
 		return -1;
 	}
@@ -234,26 +294,25 @@ int USER_FUNC mqttcli_connect(void)
 static void USER_FUNC mqttcli_send_autodiscovery(void)
 {
 	struct hfeasy_state *state = config_get_state();
-	//char topic[60], msg[400];
-	//char cmnd_t[60], stat_t[60], avail_t[60], bri_cmnd_t[60], bri_stat_t[60];
 	char *msg, *topic;
 	char *cmnd_t, *stat_t, *avail_t, *bri_cmnd_t, *bri_stat_t;
 	char ip_addr[20];
 	
-	get_ip_addr(ip_addr);
-	
-	msg = hfmem_malloc(500 + 50 * 6);
+	msg = hfeasy_malloc(500 + MQTT_MAX_TOPIC_LEN * 6);
 	if (msg == NULL) {
-		log_printf("autodiscovery: no mem");
+		log_printf(LOG_ERROR, "mqttcli", "msg@mqttcli_send_autodiscovery malloc failed");
 		return;
 	}
+
+	get_ip_addr(ip_addr);
+
 	topic = &msg[500];
-	cmnd_t = topic + 50;
-	stat_t = cmnd_t + 50;
-	avail_t = stat_t + 50;
-	bri_cmnd_t = avail_t + 50;
-	bri_stat_t = bri_cmnd_t + 50;
-	
+	cmnd_t = topic + MQTT_MAX_TOPIC_LEN;
+	stat_t = cmnd_t + MQTT_MAX_TOPIC_LEN;
+	avail_t = stat_t + MQTT_MAX_TOPIC_LEN;
+	bri_cmnd_t = avail_t + MQTT_MAX_TOPIC_LEN;
+	bri_stat_t = bri_cmnd_t + MQTT_MAX_TOPIC_LEN;
+
 	mqttcli_get_topic(avail_t, "tele", "LWT");
 
 	if (state->func_state & FUNC_RELAY) {
@@ -266,8 +325,8 @@ static void USER_FUNC mqttcli_send_autodiscovery(void)
 			avail_t, state->cfg.mqtt_on_value, state->cfg.mqtt_off_value,
 			(int)HFEASY_VERSION_MAJOR, (int)HFEASY_VERSION_MINOR,
 			state->cfg.device, state->mac_addr_s, ip_addr);
-		hfeasy_mqtt_publish(&mqttcli, topic, msg, strlen(msg), MQTT_PUBLISH_QOS_0);
-		log_printf("%d:%s", strlen(msg), msg);
+		hfeasy_mqtt_publish(&mqttcli, topic, msg, strlen(msg), MQTT_PUBLISH_RETAIN | mqttcli_get_qos());
+		log_printf(LOG_DEBUG, "mqttcli", "%d:%s", strlen(msg), msg);
 	}
 	if (state->func_state & FUNC_DIMMER) {
 		mqttcli_get_topic(cmnd_t, "cmnd", "POWER");
@@ -281,10 +340,10 @@ static void USER_FUNC mqttcli_send_autodiscovery(void)
 			avail_t, state->cfg.mqtt_on_value, state->cfg.mqtt_off_value,
 			(int)HFEASY_VERSION_MAJOR, (int)HFEASY_VERSION_MINOR,
 			state->cfg.device, state->mac_addr_s, ip_addr);
-		hfeasy_mqtt_publish(&mqttcli, topic, msg, strlen(msg), MQTT_PUBLISH_QOS_0);
-		log_printf("%d:%s", strlen(msg), msg);
+		hfeasy_mqtt_publish(&mqttcli, topic, msg, strlen(msg), MQTT_PUBLISH_RETAIN | mqttcli_get_qos());
+		log_printf(LOG_DEBUG, "mqttcli", "%d:%s", strlen(msg), msg);
 	}
-	hfmem_free(msg);
+	hfeasy_free(msg);
 }
 
 static void USER_FUNC mqttcli_thread(void* client)
@@ -292,12 +351,12 @@ static void USER_FUNC mqttcli_thread(void* client)
 	struct hfeasy_state *state = config_get_state();
 	struct mqtt_client *c = (struct mqtt_client*) client;
 	static uint8_t STATE = 0;
+	unsigned int status_update_cnt = 0;
 	char *topic;
-	char *lwm;
-	
+	char lwm[8];
 	
 	while(1) {
-		//u_printf("mqttcli_thread STATE=%d\r\n", STATE);
+		STACK_MONITOR("mqttcli", MQTTCLI_THREAD_STACK_SIZE);
 		switch(STATE) {
 			case MQTTCLI_STATE_IDLE:
 			default:
@@ -310,14 +369,15 @@ static void USER_FUNC mqttcli_thread(void* client)
 			case MQTTCLI_STATE_INIT:
 				STATE = MQTTCLI_STATE_CONNECT;
 				/* alloc rx/tx buffers */
-				txbuf = hfmem_malloc(MQTT_TX_BUF_SIZE);
+				txbuf = hfeasy_malloc(MQTT_TX_BUF_SIZE);
 				if (txbuf == NULL) {
-					log_printf("failed to alloc tx buf mem\r\n");
+					log_printf(LOG_ERROR, "mqttcli", "txbuf@mqttcli_thread malloc fail");
 					STATE = MQTTCLI_STATE_RESET;
+					break;
 				}
-				rxbuf = hfmem_malloc(MQTT_RX_BUF_SIZE);
+				rxbuf = hfeasy_malloc(MQTT_RX_BUF_SIZE);
 				if (rxbuf == NULL) {
-					log_printf("failed to alloc rx buf mem\r\n");
+					log_printf(LOG_ERROR, "mqttcli", "rxbuf@mqttcli_thread malloc fail");
 					STATE = MQTTCLI_STATE_FREETX;
 				}
 				break;
@@ -325,27 +385,27 @@ static void USER_FUNC mqttcli_thread(void* client)
 			case MQTTCLI_STATE_CONNECT:
 				/* connect to server */
 				{
-					log_printf("connect start");
+					log_printf(LOG_INFO, "mqttcli", "connecting to %s:%d", state->cfg.mqtt_server_hostname, state->cfg.mqtt_server_port);
 					int fd = mqttcli_connect();
 					if (fd >= 0) {
 						char *user = strlen(state->cfg.mqtt_server_user) == 0 ? NULL : state->cfg.mqtt_server_user;
 						char *pass = strlen(state->cfg.mqtt_server_pass) == 0 ? NULL : state->cfg.mqtt_server_pass;
 						
-						topic = hfmem_malloc(100);
+						topic = hfeasy_malloc(MQTT_MAX_TOPIC_LEN);
 						if (topic == NULL) {
-							log_printf("mqtt_connect: no free mem!");
-							continue;
+							log_printf(LOG_ERROR, "mqttcli", "topic@mqttcli_thread malloc failed");
+							STATE = MQTTCLI_STATE_DISCONNECT;
+							break;
 						}
-						lwm = &topic[70];
 
 						/* connected, init mqtt */
 						hfeasy_mqtt_init(client, fd, txbuf, MQTT_TX_BUF_SIZE, rxbuf, MQTT_RX_BUF_SIZE, publish_callback);
 						
 						mqttcli_get_topic(topic, "tele", "LWT");
 						strcpy(lwm, "Offline");
-						hfeasy_mqtt_connect(client, state->mac_addr_s, topic, lwm, strlen(lwm), user, pass, MQTT_CONNECT_WILL_RETAIN, 60);
+						hfeasy_mqtt_connect(client, state->mac_addr_s, topic, lwm, strlen(lwm), user, pass, MQTT_CONNECT_WILL_RETAIN | MQTT_CONNECT_WILL_QOS_2, 60);
 						if (c->error != MQTT_OK) {
-							log_printf("error: %s\n", mqtt_error_str(c->error));
+							log_printf(LOG_ERROR, "mqttcli", "%s", mqtt_error_str(c->error));
 							STATE = MQTTCLI_STATE_DISCONNECT;
 						} else {
 							STATE = MQTTCLI_STATE_RUN;
@@ -353,7 +413,7 @@ static void USER_FUNC mqttcli_thread(void* client)
 
 							/* send online to the LWT topic */
 							strcpy(lwm, "Online");
-							hfeasy_mqtt_publish(&mqttcli, topic, lwm, strlen(lwm), MQTT_PUBLISH_QOS_0 | MQTT_PUBLISH_RETAIN);
+							hfeasy_mqtt_publish(&mqttcli, topic, lwm, strlen(lwm), MQTT_PUBLISH_QOS_2 | MQTT_PUBLISH_RETAIN);
 
 							/* subscribe to 'cmnd' topic */
 							mqttcli_get_topic(topic, "cmnd", "#");
@@ -361,19 +421,17 @@ static void USER_FUNC mqttcli_thread(void* client)
 							
 							/* send auto-discovery msg */
 							mqttcli_send_autodiscovery();
+
+							/* status update timer (first update in 5 seconds) */
+							status_update_cnt = MQTT_STATUS_COUNT - (5 * 1000 / MQTT_SYNC_DELAY);
 							
-							/* publish current state */
-							if (state->func_state & FUNC_RELAY)
-								relay_publish_state();
-							if (state->func_state & FUNC_DIMMER) {
-								dimmer_publish_state(0); /* dim lvl */
-								dimmer_publish_state(1); /* power */
-							}
-							log_printf("mqtt_connected");
+							log_printf(LOG_INFO, "mqttcli", "mqtt_connected");
 						}
-						hfmem_free(topic);
+						hfeasy_free(topic);
 					} else {
-						msleep(1000);
+						log_printf(LOG_INFO, "mqttcli", "failed to connect to %s:%d retrying in 5 seconds...",
+								state->cfg.mqtt_server_hostname, state->cfg.mqtt_server_port);
+						msleep(5000);
 					}
 				}
 				break;
@@ -382,7 +440,7 @@ static void USER_FUNC mqttcli_thread(void* client)
 				/* running state */
 				{
 					if (state->mqtt_ready == 0) {
-						log_printf("mqtt_disconnected");
+						log_printf(LOG_INFO, "mqttcli", "disconnected");
 						/* disconnect */
 						leds_ctrl_if(LED_CONFIG_MQTT, "n1f1n1fsr", NULL); /* disconnected = 2 blinks, 1sec interval */
 						STATE = MQTTCLI_STATE_DISCONNECT;
@@ -393,8 +451,19 @@ static void USER_FUNC mqttcli_thread(void* client)
 						hfeasy_mqtt_ping(&mqttcli);
 					}
 					
+					if (++status_update_cnt == MQTT_STATUS_COUNT) {
+
+						/* publish current state */
+							if (state->func_state & FUNC_RELAY)
+								relay_publish_state();
+							if (state->func_state & FUNC_DIMMER) {
+								dimmer_publish_state(0); /* dim lvl */
+								dimmer_publish_state(1); /* power */
+							}
+							status_update_cnt = 0;
+					}
 					if (mqtt_sync(c) != MQTT_OK) {
-						u_printf("mqtt thread sync error: %s\r\n", mqtt_error_str(c->error));
+						log_printf(LOG_ERROR, "mqttcli", "mqtt thread sync error: %s", mqtt_error_str(c->error));
 						STATE = MQTTCLI_STATE_DISCONNECT;
 					}
 					msleep(MQTT_SYNC_DELAY);
@@ -405,9 +474,9 @@ static void USER_FUNC mqttcli_thread(void* client)
 				mqtt_disconnect(&mqttcli);
 				close(c->socketfd);
 			case MQTTCLI_STATE_FREERX:
-				hfmem_free(rxbuf);
+				hfeasy_free(rxbuf);
 			case MQTTCLI_STATE_FREETX:
-				hfmem_free(txbuf);
+				hfeasy_free(txbuf);
 			case MQTTCLI_STATE_RESET:
 				state->mqtt_ready = 0;
 				STATE = 0;
@@ -423,33 +492,20 @@ void USER_FUNC mqttcli_publish(char *value, char *sufix)
 {
 	struct hfeasy_state *state = config_get_state();
 	char *topic;
-	uint8_t flags;
-	
-	topic = hfmem_malloc(100);
+
+	if (! state->mqtt_ready)
+		return;
+
+	topic = hfeasy_malloc(MQTT_MAX_TOPIC_LEN);
 	if (topic == NULL) {
-		u_printf("publish: no mem\r\n");
+		log_printf(LOG_ERROR, "mqttcli", "topic@mqttcli_publish malloc failed");
 		return;
 	}
-		
-	switch (state->cfg.mqtt_qos) {
-		default:
-		case 0:
-			flags = MQTT_PUBLISH_QOS_0;
-			break;
-		case 1:
-			flags = MQTT_PUBLISH_QOS_1;
-			break;
-		case 2:
-			flags = MQTT_PUBLISH_QOS_2;
-			break;
-	}
-	
-	if (state->mqtt_ready) {
-		mqttcli_get_topic(topic, "stat", sufix);
-		hfeasy_mqtt_publish(&mqttcli, topic, value, strlen(value), flags);
-		leds_ctrl_if(LED_CONFIG_MQTT, "n1f1n1f", NULL); /* publish = 2 blinks */
-	}
-	hfmem_free(topic);
+
+	mqttcli_get_topic(topic, "stat", sufix);
+	hfeasy_mqtt_publish(&mqttcli, topic, value, strlen(value), mqttcli_get_qos());
+	leds_ctrl_if(LED_CONFIG_MQTT, "n1f1n1f", NULL); /* publish = 2 blinks */
+	hfeasy_free(topic);
 }
 
 
@@ -468,9 +524,10 @@ void USER_FUNC mqttcli_init(void)
 {
 	/* start mqtt thread */
 	if (hfthread_create((PHFTHREAD_START_ROUTINE) mqttcli_thread,
-					"mqttcli", 512, &mqttcli, HFTHREAD_PRIORITIES_LOW, NULL, NULL) != HF_SUCCESS) {
-		log_printf("mqtt sync thread create failed!\n");
+					"mqttcli", MQTTCLI_THREAD_STACK_SIZE / 4, &mqttcli, HFTHREAD_PRIORITIES_LOW, NULL, NULL) != HF_SUCCESS) {
+		log_printf(LOG_ERROR, "mqttcli", "mqtt sync thread create failed!");
+	} else {
+		log_printf(LOG_INFO, "mqttcli", "mqtt sync thread created");
 	}
-
 	return;
 }

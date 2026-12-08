@@ -23,11 +23,11 @@
 #include "i2c.h"
 #include "dimmer.h"
 #include "network.h"
+#include "mm.h"
 
 
 #define HFEASY_VERSION_MAJOR	1
 #define HFEASY_VERSION_MINOR	2
-
 
 enum {
 	HFTIMER_ID_DEBOUNCE = 0,
@@ -40,5 +40,17 @@ enum {
 	HFTIMER_ID_UP,
 	HFTIMER_ID_DN
 };
+
+#define HFEASY_HF_DEBUG_LEVEL DEBUG_LEVEL_CLOSE
+
+enum {
+	LOG_ERROR = 0,
+	LOG_WARN,
+	LOG_INFO,
+	LOG_DEBUG
+};
+
+#define HFEASY_LOG_LEVEL LOG_WARN
+//#define HFEASY_LOG_UART
 
 #endif

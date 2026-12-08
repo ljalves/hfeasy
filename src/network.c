@@ -51,12 +51,20 @@ static const char *config_page_wifi =
 	
 static void USER_FUNC httpd_page_config_wifi(char *url, char *rsp)
 {
-	char tmp[150], ans[150];
+	char *tmp, *ans;
 	char *words[5] = {NULL};
 	int ret;
 	int wmode = 0, auth = 0, enc = 0;
-	char ssid[50], pass[50];
+	char *ssid, *pass;
 	
+	tmp = hfeasy_malloc(400);
+	if (tmp == NULL) {
+		log_printf(LOG_ERROR, "network", "tmp@httpd_page_config_wifi malloc fail");
+		return;
+	}
+	ans = tmp + 150;
+	ssid = ans + 150;
+	pass = ssid + 50;
 	
 	ret = httpd_arg_find(url, "apply", tmp);
 	if (ret > 0) {
@@ -146,7 +154,8 @@ static void USER_FUNC httpd_page_config_wifi(char *url, char *rsp)
 					enc == 2 ? "selected" : "",
 					pass);
 
-	log_printf("page_size=%d\r\n", strlen(rsp));
+	log_printf(LOG_DEBUG, "httpd", "page_size=%d", strlen(rsp));
+	hfeasy_free(tmp);
 }
 
 static const char *config_page_network =
@@ -179,11 +188,22 @@ static const char *config_page_network =
 
 static void USER_FUNC httpd_page_config_network(char *url, char *rsp)
 {
-	char tmp[150], ans[150];
+	char *tmp, *ans;
 	char *words[6] = {NULL};
-	char dhcp = 0, ip[20], mask[20], gw[20], dns[20];
+	char dhcp = 0, *ip, *mask, *gw, *dns;
 	int ret;
 	
+	tmp = hfeasy_malloc(300 + 20 * 4);
+	if (tmp == NULL) {
+		log_printf(LOG_ERROR, "network", "tmp@httpd_page_config_network malloc fail");
+		return;
+	}
+	ans = tmp + 150;
+	ip = ans + 150;
+	mask = ip + 20;
+	gw = mask + 20;
+	dns = gw + 20;
+
 	strcpy(ip, "");
 	strcpy(mask, "");
 	strcpy(gw, "");
@@ -240,6 +260,7 @@ static void USER_FUNC httpd_page_config_network(char *url, char *rsp)
 	
 	sprintf(rsp, config_page_network, HFEASY_VERSION_MAJOR, HFEASY_VERSION_MINOR,
 					dhcp ? "checked": "", ip, mask, gw, dns);
+	hfeasy_free(tmp);
 }
 
 

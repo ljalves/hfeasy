@@ -23,6 +23,7 @@ SOFTWARE.
 
 #include "hfeasy.h"
 
+#define MAX_LED_ACTION_LEN 15
 
 static hftimer_handle_t led_timer[2];
 static char *led_actions[2];
@@ -111,7 +112,8 @@ void USER_FUNC led_ctrl(uint8_t led, char *a)
 			set_led(led, 0);
 		} else {
 			hftimer_stop(led_timer[led]);
-			strcpy(led_actions[led], a);
+			strncpy(led_actions[led], a, MAX_LED_ACTION_LEN);
+			led_actions[led][MAX_LED_ACTION_LEN] = '\0';
 			led_idx[led] = 0;
 			hftimer_change_period(led_timer[led], 10);
 		}
@@ -147,15 +149,15 @@ void USER_FUNC led_init(void)
 		const char *tmr_name = (i == 0) ? "led1" : "led2";
 	
 		if (*gpio_pin(led_gpio) != HFM_NOPIN) {
-			led_actions[i] = hfmem_malloc(50);
+			led_actions[i] = hfeasy_malloc(MAX_LED_ACTION_LEN + 1);
 			if (led_actions[i] == NULL) {
-				log_printf("led: no mem!");
-				return;
+				log_printf(LOG_ERROR, "led", "no mem for led%d actions!", i);
+				continue;
 			}
 			hfgpio_configure_fpin(led_gpio, state->cfg.gpio_config[CONFIG_GPIO_CONFIG] & gpio_inv ? HFM_IO_OUTPUT_1 : HFM_IO_OUTPUT_0);
 
 			led_idx[i] = 0;
-			strcpy(led_actions[i], "");
+			led_actions[i][0] = '\0';
 			led_timer[i] = hftimer_create(tmr_name, 1, false, tmr_id, led_timer_handler, 0);
 			
 			state->func_state |= f;
@@ -172,13 +174,13 @@ void USER_FUNC led_deinit(void)
 	if (state->func_state & FUNC_LED1) {
 		hfgpio_configure_fpin(GPIO_LED1, HFM_IO_TYPE_INPUT);
 		hftimer_delete(led_timer[0]);
-		hfmem_free(led_actions[0]);
+		hfeasy_free(led_actions[0]);
 		state->func_state &= ~FUNC_LED1;
 	}
 	if (state->func_state & FUNC_LED2) {
 		hfgpio_configure_fpin(GPIO_LED2, HFM_IO_TYPE_INPUT);
 		hftimer_delete(led_timer[1]);
-		hfmem_free(led_actions[1]);
+		hfeasy_free(led_actions[1]);
 		state->func_state &= ~FUNC_LED2;
 	}
 }

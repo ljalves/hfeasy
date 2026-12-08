@@ -28,6 +28,11 @@ SOFTWARE.
 #define CONFIG_OFFSET      0x00
 #define CONFIG_SIZE        (sizeof(struct hfeasy_config))
 
+#define LOG_BUF_SIZE (1024 * 2)
+#define MAX_LOG_LINE_LEN 500
+static char *log_buf = NULL;
+
+
 struct hfeasy_state state;
 static hftimer_handle_t reset_timer;
 
@@ -80,7 +85,7 @@ int at_cmd(char *cmd, char **words, int nrwords, int maxlen)
 	snprintf(tmp, 149, "%s\r\n", cmd);
 	
 	hfat_send_cmd(tmp, strlen(tmp)+1, cmd, maxlen);
-	log_printf("atcmd: %s, %s", tmp, cmd);
+	log_printf(LOG_DEBUG, "config", "atcmd: %s, %s", tmp, cmd);
 	ret = hfat_get_words(cmd, words, nrwords);
 	if (ret > 0) {
 		if ((cmd[0]=='+') && (cmd[1]=='o') && (cmd[2]=='k')) {
@@ -93,6 +98,8 @@ int at_cmd(char *cmd, char **words, int nrwords, int maxlen)
 
 static void USER_FUNC reboot_timer_handler(hftimer_handle_t timer)
 {
+	log_printf(LOG_DEBUG, "config", "restarting...");
+	msleep(1000);
 	hfsys_reset();
 }
 
@@ -221,7 +228,7 @@ static void USER_FUNC httpd_page_main(char *url, char *rsp)
 	snprintf(rsp, HTTPD_MAX_PAGE_SIZE, main_page, HFEASY_VERSION_MAJOR, HFEASY_VERSION_MINOR,
 			HFEASY_VERSION_MAJOR, HFEASY_VERSION_MINOR);
 
-	log_printf("page_size=%d\r\n", strlen(rsp));
+	log_printf(LOG_DEBUG, "httpd", "page_size=%d", strlen(rsp));
 
 }
 
@@ -397,7 +404,7 @@ static void USER_FUNC httpd_page_config(char *url, char *rsp)
 
 	leds_ctrl_if(LED_CONFIG_FIND, "n5f5n2f2n2f2n5f5n1f1r", "f"); /* "find" blink pattern */
 
-	//log_printf("page_size=%d\r\n", strlen(rsp));
+	//log_printf(LOG_DEBUG, "httpd", "page_size=%d", strlen(rsp));
 }
 
 
@@ -623,7 +630,7 @@ static void USER_FUNC httpd_page_config_gpio(char *url, char *rsp)
 		state.cfg.recovery_time,
 		state.cfg.recovery_count
 	);
-	log_printf("page_size=%d\r\n", strlen(rsp));
+	log_printf(LOG_DEBUG, "httpd", "page_size=%d", strlen(rsp));
 }
 
 
@@ -770,12 +777,7 @@ static const char *log_page =
 	"%s"\
   "</body></html>";
 
-
-/* log shown in /log: must fit in the 4KB http buffer with header + html (see httpd.h) */
-#define LOG_BUF_SIZE 3072
-static char *log_buf = NULL;
-
-void USER_FUNC log_printf(const char *fmt, ...)
+void USER_FUNC log_printf(int level, const char *module, const char *fmt, ...)
 {
 	static char *p;
 	int i;
@@ -786,22 +788,36 @@ void USER_FUNC log_printf(const char *fmt, ...)
 	const char *nl = "<br>";
 	int ret;
 	va_list ap;
+	const char *level_str[] = { "ERROR", "WARN", "INFO", "DEBUG" };
+
+	if (HFEASY_LOG_LEVEL < level)
+		return;
 
 	if (log_buf == NULL) {
-		log_buf = hfmem_malloc(LOG_BUF_SIZE);
+		log_buf = hfeasy_malloc(LOG_BUF_SIZE);
 		if (log_buf == NULL)
+#ifdef HFEASY_LOG_UART
+			u_printf("[ERROR:log] log_buf@log_printf malloc failed");
+#endif
 			return;
 		p = log_buf;
 	}
 	
-	buf = hfmem_malloc(500);
-	if (buf == NULL)
+	buf = hfeasy_malloc(MAX_LOG_LINE_LEN);
+	if (buf == NULL) {
+#ifdef HFEASY_LOG_UART
+		u_printf("[ERROR:log] buf@log_printf malloc failed");
+#endif
 		return;
+	}
 
-	
+	sprintf(buf, "[%s:%s] ", level_str[level], module);
 	va_start(ap, fmt);
-	ret = vsnprintf(buf, 500-1, fmt, ap);
+	ret = vsnprintf(buf + strlen(buf), MAX_LOG_LINE_LEN - strlen(buf) - 1, fmt, ap);
 	va_end(ap);
+#ifdef HFEASY_LOG_UART
+	u_printf("%s\n", buf);
+#endif
 	snprintf(lnr, 10-1, "%d: ", line++);
 	if (ret > 0) {
 		
@@ -821,7 +837,7 @@ void USER_FUNC log_printf(const char *fmt, ...)
 		strcpy(p, nl);
 		p+=strlen(nl);
 	}
-	hfmem_free(buf);
+	hfeasy_free(buf);
 }
 
 
@@ -851,12 +867,18 @@ void USER_FUNC get_sta_settings(char *buf)
 
 static int sys_event_callback(uint32_t event_id, void *param)
 {
-	char tmp[50];
-	log_printf("cbk id=%d", event_id);
+	char *tmp;
+	log_printf(LOG_DEBUG, "config", "sys_event_callback id=%d", event_id);
+
+	tmp = hfeasy_malloc(50);
+	if (tmp == NULL) {
+		log_printf(LOG_ERROR, "sys_event_cbk", "tmp@sys_event_callback malloc failed");
+		return 0;
+	}
 
 	switch(event_id) {
 		case HFE_WIFI_STA_CONNECTED:
-			log_printf("wifi sta connected");
+			log_printf(LOG_INFO, "config", "wifi sta connected");
 			leds_ctrl_if(LED_CONFIG_WIFI, "n51f51r", NULL);
 		
 			/* check if static ip */
@@ -869,7 +891,7 @@ static int sys_event_callback(uint32_t event_id, void *param)
 			
 		case HFE_WIFI_STA_DISCONNECTED:
 			state.has_ip = 0;
-			log_printf("wifi sta disconnected!");
+			log_printf(LOG_WARN, "config", "wifi sta disconnected!");
 			leds_ctrl_if(LED_CONFIG_WIFI, "n2f2r", NULL);
 			break;
 			
@@ -877,7 +899,7 @@ static int sys_event_callback(uint32_t event_id, void *param)
 			{
 				uint32_t *p_ip;
 				p_ip = (uint32_t*) param;
-				log_printf("network: dhcp ok got ip %s", inet_ntoa(*p_ip));
+				log_printf(LOG_INFO, "config", "network: dhcp ok got ip %s", inet_ntoa(*p_ip));
 				state.has_ip = 1;
 				leds_ctrl_if(LED_CONFIG_WIFI, "n", NULL);
 			}
@@ -888,12 +910,13 @@ static int sys_event_callback(uint32_t event_id, void *param)
 			break;
 			
 		case HFE_CONFIG_RELOAD:
-			log_printf("sys: config reload");
+			log_printf(LOG_INFO, "config", "sys: config reload");
 			break;
 			
 		default:
 			break;
 	}
+	hfeasy_free(tmp);
 	return 0;
 }
 
@@ -980,7 +1003,7 @@ void USER_FUNC config_save(void)
 {
 	set_module_name();
 	hffile_userbin_write(CONFIG_OFFSET, (char*) &state.cfg, CONFIG_SIZE);
-	u_printf("saving config to flash. size=%d\r\n", CONFIG_SIZE);
+	log_printf(LOG_INFO, "config", "saving config to flash. size=%d", CONFIG_SIZE);
 }
 
 static void USER_FUNC config_load(uint8_t reset)
@@ -992,7 +1015,7 @@ static void USER_FUNC config_load(uint8_t reset)
 	if (!reset)
 		hffile_userbin_read(CONFIG_OFFSET, (char*) &state.cfg, CONFIG_SIZE);
 	
-	u_printf("loading config from flash. size=%d magic=%02x reset=%d\r\n", CONFIG_SIZE, state.cfg.ver, reset);
+	log_printf(LOG_INFO, "config", "loading config from flash. size=%d magic=%02x reset=%d", CONFIG_SIZE, state.cfg.ver, reset);
 	if (state.cfg.ver != CONFIG_MAGIC_VER1) {
 		/* set APSTA mode */
 		char rsp[64] = {0};
@@ -1034,9 +1057,9 @@ void USER_FUNC config_init(void)
 	config_load(0);
 	
 	state.reset_reason = hfsys_get_reset_reason();
-	
+
 	if (hfsys_register_system_event(sys_event_callback) != HF_SUCCESS)
-		log_printf("init: error registering system event callback");
+		log_printf(LOG_ERROR, "config", "error registering system event callback");
 
 	reset_timer = hftimer_create("reboot", 2000, false, HFTIMER_ID_RESET, reboot_timer_handler, 0);
 	

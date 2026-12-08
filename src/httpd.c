@@ -96,15 +96,20 @@ static int httpd_check_auth(char *buf, struct sockaddr_in *client)
 {
 	struct hfeasy_state* state = config_get_state();
 
-	char ans[100];
+	char *ans;
 	char *words[5] = {NULL};
 
-	static u32_t c;
+	//static u32_t c;
 	char *p, *e;
 	char tmp[40];
 	int ret = 0;
 	
-	
+	ans = hfeasy_malloc(100);
+	if (ans == NULL) {
+		log_printf(LOG_ERROR, "httpd", "ans@httpd_check_auth malloc failed");
+		return ret;
+	}
+
 	p = strstr(buf, "Authorization: Basic");
 	if (p == NULL)
 		return ret;
@@ -137,6 +142,7 @@ static int httpd_check_auth(char *buf, struct sockaddr_in *client)
 			ret = 1;
 		}
 	}
+	hfeasy_free(ans);
 	return ret;
 }
 
@@ -174,7 +180,7 @@ int USER_FUNC httpd_arg_find(char *url, char *arg, char *val)
 	if (a == NULL)
 		return 0;
 
-	buf = hfmem_malloc(strlen(a) + 1);
+	buf = hfeasy_malloc(strlen(a) + 1);
 	if (buf == NULL)
 		return 0;
 	strcpy(buf, a + 1);
@@ -195,7 +201,7 @@ int USER_FUNC httpd_arg_find(char *url, char *arg, char *val)
 		}
 		a = strtok(NULL, "&");
 	}
-	hfmem_free(buf);
+	hfeasy_free(buf);
 	return ret;
 }
 
@@ -216,7 +222,7 @@ int USER_FUNC httpd_add_page(const char *url, void (*callback)(char *url, char *
 	httpd_pages[i].url = url;
 	httpd_pages[i].callback = callback;
 	httpd_pages[i].type = type;
-	log_printf("httpd(%d) %s", i, (char*)url);
+	log_printf(LOG_DEBUG, "httpd", "(%d) %s", i, (char*)url);
 	
 	return 0;
 }
@@ -226,7 +232,7 @@ static int USER_FUNC httpd_callback(char *url, char *rsp)
 {
 	struct hfeasy_state* state = config_get_state();
 	struct httpd_page *p = httpd_pages;
-	char buf[50], *a;
+//	char buf[50], *a;
 	char *r = rsp;
 	int s;
 	
@@ -326,7 +332,7 @@ static int https_recv_data(int fd, char *buffer, int len, int timeout_ms, struct
 		}
 	}
 
-	//log_printf("\r\n******* contentLen=%d recvLen=%d \r\n", contenLen, recvLen);
+	//log_printf(LOG_DEBUG, "httpd", "contentLen=%d recvLen=%d", contenLen, recvLen);
 	buffer[recvLen++] = '\0';
 	
 	
@@ -337,10 +343,10 @@ static int https_recv_data(int fd, char *buffer, int len, int timeout_ms, struct
 
 	if (recvLen > 5) {
 		struct httpd_page *p = httpd_pages;
-		char buf[201], *a;
+		char *buf, *a;
 		char *r = buffer;
 		/* big enough for a POST body (crontab, import): single http thread */
-		static char url[HTTPD_URL_LEN];
+		char *url;
 		char *sp1, *sp2;
 
 		/* basic auth */
@@ -373,10 +379,22 @@ static int https_recv_data(int fd, char *buffer, int len, int timeout_ms, struct
 			*sp2 = '\0';
 		}		
 		
+		url = hfeasy_malloc(HTTPD_URL_LEN);
+		if (url == NULL) {
+			log_printf(LOG_ERROR, "httpd", "url@https_recv_data malloc failed");
+			return -1;
+		}
 		strncpy(url, sp1+1, HTTPD_URL_LEN - 1);
 		url[HTTPD_URL_LEN - 1] = '\0';
 		
-		//log_printf("url='%s' size=%d\r\n", url, strlen(url));
+		log_printf(LOG_DEBUG, "httpd", "url='%s' size=%d", url, strlen(url));
+
+		buf = hfeasy_malloc(201);
+		if (buf == NULL) {
+			log_printf(LOG_ERROR, "httpd", "buf@https_recv_data malloc failed");
+			hfeasy_free(url);
+			return -1;
+		}
 		
 		while (p->url != NULL) {
 			int s;
@@ -394,15 +412,23 @@ static int https_recv_data(int fd, char *buffer, int len, int timeout_ms, struct
 				r += s;
 				p->callback(url, r);
 				write(fd, buffer, strlen(buffer));
-				log_printf("'%s' size=%d\r\n", url, strlen(buffer));
+				log_printf(LOG_DEBUG, "httpd", "'%s' size=%d", url, strlen(buffer));
 				msleep(1000);
+				hfeasy_free(buf);
+				hfeasy_free(url);
 				return 0;
 			}
 			p++;
 		}
+		hfeasy_free(buf);
+		hfeasy_free(url);
 	}
 	return -1;
 }
+
+#define HTTPD_STACK_SIZE (1024)
+
+
 
 static void hf_http_server(void)
 {
@@ -410,11 +436,8 @@ static void hf_http_server(void)
 	struct sockaddr_in local_addr, remote_addr;
 	int listenfd, remotefd;
 	
-	https_recv_buf = hfmem_malloc(HTTPD_RECV_BUF_LEN);
-	
 	if((listenfd = socket(AF_INET, SOCK_STREAM, 0)) < 0) {
-		u_printf("HTTP: socket creat failed!\r\n");
-		hfmem_free(https_recv_buf);
+		log_printf(LOG_ERROR, "httpd", "socket create failed!");
 		hfthread_destroy(NULL);
 		return;
 	}
@@ -424,34 +447,39 @@ static void hf_http_server(void)
 	local_addr.sin_addr.s_addr = INADDR_ANY;
 
 	if(bind(listenfd, (struct sockaddr *)&local_addr, sizeof(local_addr)) < 0) {
-		u_printf("HTTP: socket bind failed!\r\n");
-		hfmem_free(https_recv_buf);
+		log_printf(LOG_ERROR, "httpd", "socket bind failed!");
 		hfthread_destroy(NULL);
 		return ;
 	}
 	
 	if(listen(listenfd, 10) == -1) {
-		u_printf("HTTP: socket listen failed!\r\n");
-		hfmem_free(https_recv_buf);
+		log_printf(LOG_ERROR, "httpd", "socket listen failed!");
 		hfthread_destroy(NULL);
 		return;
 	}
 
-	u_printf("HTTP: https_server start, port=%d\r\n", HTTP_SERVER_PORT);
+	log_printf(LOG_INFO, "httpd", "https_server start, port=%d", HTTP_SERVER_PORT);
 	
 	int len = sizeof(remote_addr);
 	while(1) {
+		STACK_MONITOR("httpd", HTTPD_STACK_SIZE);
 		remotefd = accept(listenfd, (struct sockaddr *)&remote_addr, (socklen_t *)(&len));
 		if(remotefd >= 0) {
-			memset(https_recv_buf, 0, HTTPD_RECV_BUF_LEN);
-			https_recv_data(remotefd, https_recv_buf, HTTPD_RECV_BUF_LEN-1, HTTPD_RECV_TIMEOUT, &remote_addr);
+			https_recv_buf = hfeasy_malloc(HTTPD_RECV_BUF_LEN);
+			if (https_recv_buf) {
+				memset(https_recv_buf, 0, HTTPD_RECV_BUF_LEN);
+				https_recv_data(remotefd, https_recv_buf, HTTPD_RECV_BUF_LEN-1, HTTPD_RECV_TIMEOUT, &remote_addr);
+				hfeasy_free(https_recv_buf);
+			} else {
+				log_printf(LOG_ERROR, "httpd", "https_recv_buf@https_recv_data malloc fail");
+			}
 		}
 
 		close(remotefd);
 	}
 
-	//u_printf("HTTPD: https_server exit!\r\n");
-	//hfmem_free(https_recv_buf);
+	//log_printf(LOG_INFO, "https", "httpd server exit!");
+	//hfeasy_free(https_recv_buf);
 	//hfthread_destroy(NULL);
 	return;
 }
@@ -491,17 +519,16 @@ void USER_FUNC httpd_init(void)
 	struct hfeasy_state* state = config_get_state();
 
 	if(hfnet_start_httpd(HFTHREAD_PRIORITIES_MID)!=HF_SUCCESS) {
-		log_printf("start httpd fail");
+		log_printf(LOG_ERROR, "httpd", "start httpd fail");
 	}
 	
-#if 1
-	if(hfthread_create((PHFTHREAD_START_ROUTINE)hf_http_server, "hfhttp_server", 512, NULL, HFTHREAD_PRIORITIES_LOW, NULL, NULL) != HF_SUCCESS)
-		u_printf("error starting http server thread\r\n");
-#endif
-	
+	if(hfthread_create((PHFTHREAD_START_ROUTINE) hf_http_server,
+		"hfhttp_server", HTTPD_STACK_SIZE / 4, NULL, HFTHREAD_PRIORITIES_MID, NULL, NULL) != HF_SUCCESS)
+		log_printf(LOG_ERROR, "httpd", "error starting http server thread");
+
 	/* register url handler callback */
 	if (hfhttpd_url_callback_register(httpd_callback, state->cfg.httpd_settings & HTTPD_AUTH) != HF_SUCCESS)
-		u_printf("error registering url callback\r\n");
+		log_printf(LOG_ERROR, "httpd", "error registering url callback");
 	
 	httpd_add_page("/styles.css", styles_cbk, "css");
 	httpd_add_page("/iweb.html", iweb_redirect_cbk, "html");
