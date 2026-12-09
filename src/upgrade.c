@@ -1,15 +1,19 @@
 #include "hfeasy.h"
+#if defined(__LPXX00__)
 #include <md5.h>
+#endif
 
 #define FW_UPG_TYPE   HFUPDATE_SW
-
 #define OTA_BUF_SIZE 512
 
 static int      s_started;
 static uint32_t s_offset;
+#if defined(__LPXX00__)
 static int      s_url_update_ready_to_reset;
+#endif
 
 
+#if defined(__LPXX00__)
 /* type: HFUPDATE_SW (application) or HFUPDATE_WIFIFW (Wi-Fi driver)
  * expect_md5: 32-char hex string, or NULL to skip the check.
  * Returns HF_SUCCESS or a negative error. Does NOT reboot. */
@@ -87,6 +91,7 @@ exit:
     hfsys_enable_all_soft_watchdogs();
     return rv;
 }
+#endif
 
 
 /* Call once before the first chunk. */
@@ -157,6 +162,7 @@ static const char *upgrade_upload_page =
     "Do not disconnect power while the update is in progress.</p>"
     "<input id=\"file\" type=\"file\" accept=\".bin\"> "
     "<button id=\"upload\">Upload firmware</button> <span id=\"status\"></span>"
+#if defined(__LPXX00__)
     "<h2>Update from URL</h2>"
     "<p>Download a compatible <code>*_UPGRADE.bin</code> over plain HTTP. "
     "HTTPS is not supported. An expected MD5 is optional.</p>"
@@ -165,6 +171,7 @@ static const char *upgrade_upload_page =
     "<label>Expected MD5 (optional)<br><input id=\"url-md5\" type=\"text\" maxlength=\"32\"></label><br>"
     "<button id=\"url-upload\" type=\"submit\">Download and update</button> "
     "<span id=\"url-status\"></span></form>"
+#endif
     "<script>"
     "const f=document.getElementById('file'),b=document.getElementById('upload'),s=document.getElementById('status');"
     "const post=async x=>(await fetch('/upgrade',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:x})).text();"
@@ -180,6 +187,7 @@ static const char *upgrade_upload_page =
     "if(r==='ok')s.textContent='Update complete. The device is restarting.';"
     "else if(r.startsWith('error:'))throw r;else s.textContent='Connection lost while finalizing; check the device before retrying.';"
     "}catch(e){s.textContent='Upload failed or connection lost: '+e}finally{b.disabled=false}};"
+#if defined(__LPXX00__)
     "const uf=document.getElementById('url-form'),ui=document.getElementById('url-value'),mi=document.getElementById('url-md5'),ub=document.getElementById('url-upload'),us=document.getElementById('url-status');"
     "uf.onsubmit=async e=>{e.preventDefault();const u=ui.value.trim(),m=mi.value.trim();"
     "if(!/^http:\\/\\//i.test(u)){us.textContent='Use a plain HTTP URL; HTTPS is not supported.';return}"
@@ -190,6 +198,7 @@ static const char *upgrade_upload_page =
     "try{let r=(await post('op=url&url64='+u64+'&md5='+encodeURIComponent(m))).trim();if(r!=='ok')throw r;"
     "us.textContent='Download complete. Restarting device...';try{await post('op=reboot')}catch(e){}"
     "}catch(e){us.textContent='URL update failed or connection lost: '+e}finally{ub.disabled=false}};"
+#endif
     "</script></body></html>";
 
 static int fw_update_decode(const char *src, uint8_t *dst, uint32_t capacity, uint32_t *length)
@@ -233,6 +242,7 @@ static int fw_update_decode(const char *src, uint8_t *dst, uint32_t capacity, ui
     return 0;
 }
 
+#if defined(__LPXX00__)
 static int upgrade_valid_http_url(const char *url)
 {
     const unsigned char *p = (const unsigned char *)url;
@@ -268,6 +278,7 @@ static int upgrade_valid_md5(const char *md5)
 
     return 1;
 }
+#endif
 
 static void USER_FUNC upgrade_page_cbk(char *url, char *rsp)
 {
@@ -275,12 +286,14 @@ static void USER_FUNC upgrade_page_cbk(char *url, char *rsp)
     char *encoded = NULL;
     uint8_t *data = NULL;
     uint32_t len;
+#if defined(__LPXX00__)
     static char ota_arg[HTTPD_URL_LEN];
     static char ota_url[256];
     static char ota_md5[33];
     uint32_t ota_url_len;
     const char *expect_md5 = NULL;
     int i;
+#endif
 
 
     if (httpd_arg_find(url, "op", op) != 1) {
@@ -288,6 +301,7 @@ static void USER_FUNC upgrade_page_cbk(char *url, char *rsp)
         return;
     }
 
+#if defined(__LPXX00__)
     if (strcmp(op, "url") == 0) {
         if (s_started || s_url_update_ready_to_reset) {
             snprintf(rsp, HTTPD_MAX_PAGE_SIZE - 200, "error: another update is in progress");
@@ -345,6 +359,7 @@ static void USER_FUNC upgrade_page_cbk(char *url, char *rsp)
         hfsys_reset();
         return;
     }
+#endif
     
     if (strcmp(op, "begin") == 0) {
         snprintf(rsp, HTTPD_MAX_PAGE_SIZE - 200, "%s",
