@@ -24,6 +24,7 @@
 #include "dimmer.h"
 #include "network.h"
 #include "mm.h"
+#include "upgrade.h"
 
 
 #define HFEASY_VERSION_MAJOR	1

@@ -1,0 +1,406 @@
+#include "hfeasy.h"
+#include <md5.h>
+
+#define FW_UPG_TYPE   HFUPDATE_SW
+
+#define OTA_BUF_SIZE 512
+
+static int      s_started;
+static uint32_t s_offset;
+static int      s_url_update_ready_to_reset;
+
+
+/* type: HFUPDATE_SW (application) or HFUPDATE_WIFIFW (Wi-Fi driver)
+ * expect_md5: 32-char hex string, or NULL to skip the check.
+ * Returns HF_SUCCESS or a negative error. Does NOT reboot. */
+int USER_FUNC ota_http_update(char *url, HFUPDATE_TYPE_E type,
+                              const char *expect_md5)
+{
+    httpc_req_t     req;
+    parsed_url_t    purl = {0};
+    http_session_t  hhttp = 0;
+    struct MD5Context md5;
+    uint8_t         digest[16];
+    char            hex[33];
+    char           *url_buf = NULL;
+    char           *buf = NULL;
+    int             total = 0, n, i, rv;
+
+    bzero(&req, sizeof(req));
+    req.type    = HTTP_GET;
+    req.version = HTTP_VER_1_1;
+
+    url_buf = (char *)hfeasy_malloc(256);
+    buf     = (char *)hfeasy_malloc(OTA_BUF_SIZE);
+    if (!url_buf || !buf) { rv = -HF_E_NOMEM; goto exit; }
+    bzero(url_buf, 256);
+
+    /* purl points into url_buf, so keep url_buf alive until the end */
+    rv = hfhttp_parse_URL(url, url_buf, 256, &purl);
+    if (rv != HF_SUCCESS) goto exit;
+
+    rv = hfhttp_open_session(&hhttp, url, 0, NULL, 3);   /* NULL = no TLS */
+    if (rv != HF_SUCCESS) { u_printf("http open fail\n"); goto exit; }
+
+    req.resource = purl.resource;
+    hfhttp_prepare_req(hhttp, &req, HDR_ADD_CONN_CLOSE);
+
+    rv = hfhttp_send_request(hhttp, &req);
+    if (rv != HF_SUCCESS) { u_printf("http request fail\n"); goto exit; }
+
+    hfsys_disable_all_soft_watchdogs();
+
+    rv = hfupdate_start(type);
+    if (rv != HF_SUCCESS) { u_printf("update start fail\n"); goto exit; }
+
+    MD5Init(&md5);
+    while ((n = hfhttp_read_content(hhttp, buf, OTA_BUF_SIZE)) > 0) {
+        if (hfupdate_write_file(type, total, buf, n) < 0) {
+            u_printf("write fail at %d\n", total);
+            rv = -1;
+            goto exit;
+        }
+        MD5Update(&md5, (uint8_t *)buf, n);
+        total += n;
+    }
+    MD5Final(digest, &md5);
+
+    if (total == 0) { rv = -1; goto exit; }
+
+    for (i = 0; i < 16; i++)
+        sprintf(hex + i * 2, "%02x", digest[i]);
+    u_printf("downloaded %d bytes, md5 %s\n", total, hex);
+
+    if (expect_md5 && strcasecmp(hex, expect_md5) != 0) {
+        u_printf("md5 mismatch, not completing\n");
+        rv = -1;
+        goto exit;
+    }
+
+    rv = hfupdate_complete(type, total);
+    if (rv != HF_SUCCESS) u_printf("update complete fail\n");
+
+exit:
+    if (hhttp)   hfhttp_close_session(&hhttp);
+    if (buf)     hfeasy_free(buf);
+    if (url_buf) hfeasy_free(url_buf);
+    hfsys_enable_all_soft_watchdogs();
+    return rv;
+}
+
+
+/* Call once before the first chunk. */
+int USER_FUNC fw_update_begin(void)
+{
+    if (hfupdate_start(FW_UPG_TYPE) != HF_SUCCESS) {
+#ifdef HFEASY_LOG_UART
+        u_printf("hfupdate_start failed\n");
+#endif
+        return -1;
+    }
+    s_started = 1;
+    s_offset  = 0;
+    return 0;
+}
+
+/* Call for every received chunk, in order. */
+int USER_FUNC fw_update_write(const uint8_t *data, uint32_t len)
+{
+    int ret;
+
+    if (!s_started || len == 0)
+        return -1;
+
+    ret = hfupdate_write_file(FW_UPG_TYPE, s_offset, (void *)data, len);
+    if (ret != (int)len) {
+#ifdef HFEASY_LOG_UART
+        u_printf("write failed at offset %u\n", (unsigned)s_offset);
+#endif
+        s_started = 0;
+        return -1;
+    }
+
+    s_offset += len;
+    return 0;
+}
+
+/* Call after the last chunk. */
+int USER_FUNC fw_update_end(void)
+{
+    if (!s_started)
+        return -1;
+
+    if (s_offset == 0)
+        return -1;
+
+    s_started = 0;
+
+    if (hfupdate_complete(FW_UPG_TYPE, s_offset) != HF_SUCCESS) {
+#ifdef HFEASY_LOG_UART
+        u_printf("hfupdate_complete failed (%u bytes)\n", (unsigned)s_offset);
+#endif
+        return -1;
+    }
+
+#ifdef HFEASY_LOG_UART
+    u_printf("update OK, %u bytes\n", (unsigned)s_offset);
+#endif
+    hfsys_reset();          /* or hfsys_softreset(), see note */
+    return 0;
+}
+
+static const char *upgrade_upload_page =
+    "<!DOCTYPE html><html><head><title>Firmware upgrade</title>"
+    "<link rel=\"stylesheet\" href=\"/styles.css\"></head><body>"
+    "<h1>Firmware upgrade</h1><hr><a href=\"/\">Go back</a><br><br>"
+    "<p>Select the device's <code>*_UPGRADE.bin</code> firmware file. "
+    "Do not disconnect power while the update is in progress.</p>"
+    "<input id=\"file\" type=\"file\" accept=\".bin\"> "
+    "<button id=\"upload\">Upload firmware</button> <span id=\"status\"></span>"
+    "<h2>Update from URL</h2>"
+    "<p>Download a compatible <code>*_UPGRADE.bin</code> over plain HTTP. "
+    "HTTPS is not supported. An expected MD5 is optional.</p>"
+    "<form id=\"url-form\">"
+    "<label>Firmware URL<br><input id=\"url-value\" type=\"url\" maxlength=\"255\" required></label><br>"
+    "<label>Expected MD5 (optional)<br><input id=\"url-md5\" type=\"text\" maxlength=\"32\"></label><br>"
+    "<button id=\"url-upload\" type=\"submit\">Download and update</button> "
+    "<span id=\"url-status\"></span></form>"
+    "<script>"
+    "const f=document.getElementById('file'),b=document.getElementById('upload'),s=document.getElementById('status');"
+    "const post=async x=>(await fetch('/upgrade',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:x})).text();"
+    "b.onclick=async()=>{const file=f.files[0];if(!file){s.textContent='Select a firmware file first.';return}"
+    "if(!file.size){s.textContent='The selected file is empty.';return}b.disabled=true;"
+    "try{let r=(await post('op=begin')).trim();if(r!=='ok')throw r;"
+    "for(let o=0;o<file.size;o+=720){const a=new Uint8Array(await file.slice(o,o+720).arrayBuffer());"
+    "let t='';for(const c of a)t+=String.fromCharCode(c);const d=btoa(t).replace(/\\+/g,'-').replace(/\\//g,'_').replace(/=+$/,'');"
+    "r=(await post('op=write&data='+d)).trim();if(r!=='ok')throw r;"
+    "s.textContent='Uploading '+Math.min(o+a.length,file.size)+' / '+file.size+' bytes';}"
+    "s.textContent='Finalizing update; the device may restart now.';"
+    "try{r=(await post('op=end')).trim()}catch(e){s.textContent='Connection lost while finalizing; check the device before retrying.';return}"
+    "if(r==='ok')s.textContent='Update complete. The device is restarting.';"
+    "else if(r.startsWith('error:'))throw r;else s.textContent='Connection lost while finalizing; check the device before retrying.';"
+    "}catch(e){s.textContent='Upload failed or connection lost: '+e}finally{b.disabled=false}};"
+    "const uf=document.getElementById('url-form'),ui=document.getElementById('url-value'),mi=document.getElementById('url-md5'),ub=document.getElementById('url-upload'),us=document.getElementById('url-status');"
+    "uf.onsubmit=async e=>{e.preventDefault();const u=ui.value.trim(),m=mi.value.trim();"
+    "if(!/^http:\\/\\//i.test(u)){us.textContent='Use a plain HTTP URL; HTTPS is not supported.';return}"
+    "if(m&&!/^[0-9a-fA-F]{32}$/.test(m)){us.textContent='MD5 must be 32 hexadecimal characters.';return}"
+    "const bytes=new TextEncoder().encode(u);let t='';for(const c of bytes)t+=String.fromCharCode(c);"
+    "const u64=btoa(t).replace(/\\+/g,'-').replace(/\\//g,'_').replace(/=+$/,'');"
+    "ub.disabled=true;us.textContent='Downloading and validating firmware; this may take a while.';"
+    "try{let r=(await post('op=url&url64='+u64+'&md5='+encodeURIComponent(m))).trim();if(r!=='ok')throw r;"
+    "us.textContent='Download complete. Restarting device...';try{await post('op=reboot')}catch(e){}"
+    "}catch(e){us.textContent='URL update failed or connection lost: '+e}finally{ub.disabled=false}};"
+    "</script></body></html>";
+
+static int fw_update_decode(const char *src, uint8_t *dst, uint32_t capacity, uint32_t *length)
+{
+    uint32_t accumulator = 0;
+    uint32_t written = 0;
+    int bits = 0;
+    int value;
+
+    while (*src != '\0') {
+        unsigned char c = (unsigned char)*src++;
+
+        if (c >= 'A' && c <= 'Z')
+            value = c - 'A';
+        else if (c >= 'a' && c <= 'z')
+            value = c - 'a' + 26;
+        else if (c >= '0' && c <= '9')
+            value = c - '0' + 52;
+        else if (c == '-')
+            value = 62;
+        else if (c == '_')
+            value = 63;
+        else
+            return -1;
+
+        accumulator = (accumulator << 6) | (uint32_t)value;
+        bits += 6;
+        if (bits >= 8) {
+            bits -= 8;
+            if (written >= capacity)
+                return -1;
+            dst[written++] = (uint8_t)(accumulator >> bits);
+            accumulator &= (1u << bits) - 1u;
+        }
+    }
+
+    if (bits == 6 || (bits != 0 && accumulator != 0) || written == 0)
+        return -1;
+
+    *length = written;
+    return 0;
+}
+
+static int upgrade_valid_http_url(const char *url)
+{
+    const unsigned char *p = (const unsigned char *)url;
+    const char *host;
+
+    if (strncasecmp(url, "http://", 7) != 0)
+        return 0;
+
+    host = url + 7;
+    if (*host == '\0' || *host == '/' || *host == '?' || *host == '#')
+        return 0;
+
+    while (*p != '\0') {
+        if (*p <= 0x20 || *p >= 0x7f || *p == '#')
+            return 0;
+        p++;
+    }
+
+    return 1;
+}
+
+static int upgrade_valid_md5(const char *md5)
+{
+    size_t i;
+
+    if (strlen(md5) != 32)
+        return 0;
+
+    for (i = 0; i < 32; i++) {
+        if (!isxdigit((unsigned char)md5[i]))
+            return 0;
+    }
+
+    return 1;
+}
+
+static void USER_FUNC upgrade_page_cbk(char *url, char *rsp)
+{
+    char op[20];
+    char *encoded = NULL;
+    uint8_t *data = NULL;
+    uint32_t len;
+    static char ota_arg[HTTPD_URL_LEN];
+    static char ota_url[256];
+    static char ota_md5[33];
+    uint32_t ota_url_len;
+    const char *expect_md5 = NULL;
+    int i;
+
+
+    if (httpd_arg_find(url, "op", op) != 1) {
+        snprintf(rsp, HTTPD_MAX_PAGE_SIZE - 200, "%s", upgrade_upload_page);
+        return;
+    }
+
+    if (strcmp(op, "url") == 0) {
+        if (s_started || s_url_update_ready_to_reset) {
+            snprintf(rsp, HTTPD_MAX_PAGE_SIZE - 200, "error: another update is in progress");
+            return;
+        }
+
+        if (httpd_arg_find(url, "url64", ota_arg) != 1 ||
+            fw_update_decode(ota_arg, (uint8_t *)ota_url, sizeof(ota_url) - 1,
+                             &ota_url_len) != 0 ||
+            ota_url_len == 0 ||
+            memchr(ota_url, '\0', ota_url_len) != NULL) {
+            snprintf(rsp, HTTPD_MAX_PAGE_SIZE - 200, "error: invalid firmware URL");
+            return;
+        }
+        ota_url[ota_url_len] = '\0';
+        if (!upgrade_valid_http_url(ota_url)) {
+            snprintf(rsp, HTTPD_MAX_PAGE_SIZE - 200,
+                     "error: enter a valid plain HTTP URL (HTTPS is unsupported)");
+            return;
+        }
+
+        if (httpd_arg_find(url, "md5", ota_arg) != 1) {
+            snprintf(rsp, HTTPD_MAX_PAGE_SIZE - 200, "error: missing MD5 field");
+            return;
+        }
+        if (ota_arg[0] != '\0') {
+            if (!upgrade_valid_md5(ota_arg)) {
+                snprintf(rsp, HTTPD_MAX_PAGE_SIZE - 200,
+                         "error: MD5 must contain exactly 32 hexadecimal characters");
+                return;
+            }
+            for (i = 0; i < 32; i++)
+                ota_md5[i] = ota_arg[i];
+            ota_md5[32] = '\0';
+            expect_md5 = ota_md5;
+        }
+
+        if (ota_http_update(ota_url, FW_UPG_TYPE, expect_md5) != HF_SUCCESS) {
+            snprintf(rsp, HTTPD_MAX_PAGE_SIZE - 200, "error: HTTP firmware update failed");
+            return;
+        }
+
+        s_url_update_ready_to_reset = 1;
+        snprintf(rsp, HTTPD_MAX_PAGE_SIZE - 200, "ok");
+        return;
+    }
+
+    if (strcmp(op, "reboot") == 0) {
+        if (!s_url_update_ready_to_reset) {
+            snprintf(rsp, HTTPD_MAX_PAGE_SIZE - 200, "error: no completed URL update");
+            return;
+        }
+        s_url_update_ready_to_reset = 0;
+        snprintf(rsp, HTTPD_MAX_PAGE_SIZE - 200, "ok");
+        hfsys_reset();
+        return;
+    }
+    
+    if (strcmp(op, "begin") == 0) {
+        snprintf(rsp, HTTPD_MAX_PAGE_SIZE - 200, "%s",
+                 fw_update_begin() == 0 ? "ok" : "error: unable to begin firmware update");
+        return;
+    }
+
+
+    if (strcmp(op, "write") == 0) {
+
+        data = hfeasy_malloc(HTTPD_URL_LEN);
+        encoded = hfeasy_malloc(HTTPD_URL_LEN);
+        if (encoded == NULL || data == NULL) {
+            log_printf(LOG_ERROR, "upgrade", "encoded,data@upgrade_page_cbk malloc fail");
+            goto err;
+        }
+
+        if (httpd_arg_find(url, "data", encoded) != 1) {
+            log_printf(LOG_ERROR, "upgrade", "firmware data field missing (URL length %u)",
+                       (unsigned)strlen(url));
+            snprintf(rsp, HTTPD_MAX_PAGE_SIZE - 200, "error: firmware data field missing");
+            goto err;
+        }
+        if (fw_update_decode(encoded, data, HTTPD_URL_LEN, &len) != 0) {
+            log_printf(LOG_ERROR, "upgrade", "invalid firmware encoding (%u chars)",
+                       (unsigned)strlen(encoded));
+            snprintf(rsp, HTTPD_MAX_PAGE_SIZE - 200, "error: invalid firmware encoding (%u chars)",
+                     (unsigned)strlen(encoded));
+            goto err;
+        }
+        hfeasy_free(encoded);
+        snprintf(rsp, HTTPD_MAX_PAGE_SIZE - 200, "%s",
+                 fw_update_write(data, len) == 0 ? "ok" : "error: unable to write firmware chunk");
+        hfeasy_free(data);
+        return;
+    }
+
+    if (strcmp(op, "end") == 0) {
+        snprintf(rsp, HTTPD_MAX_PAGE_SIZE - 200, "%s",
+                 fw_update_end() == 0 ? "ok" : "error: unable to complete firmware update");
+        return;
+    }
+
+    snprintf(rsp, HTTPD_MAX_PAGE_SIZE - 200, "error: unknown operation");
+    return;
+
+err:
+    if (data != NULL)
+        hfeasy_free(data);
+    if (encoded != NULL)
+        hfeasy_free(encoded);
+    return;
+}
+
+
+void USER_FUNC upgrade_init(void)
+{
+	httpd_add_page("/upgrade", upgrade_page_cbk, "html");
+}

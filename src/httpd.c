@@ -3,7 +3,7 @@
 #endif
 #include "hfeasy.h"
 
-#define HTTP_SERVER_PORT	8080
+#define HTTP_SERVER_PORT	80
 #define HTTPD_MAX_PAGES		32
 
 #define HTTPD_RECV_TIMEOUT 3000
@@ -371,7 +371,7 @@ static int https_recv_data(int fd, char *buffer, int len, int timeout_ms, struct
 			if (dt != NULL) {
 				dt += 4;
 				*sp2++ = '?';
-				strcpy(sp2, dt);
+				memmove(sp2, dt, strlen(dt) + 1);
 			} else {
 				*sp2 = '\0';
 			}
@@ -387,8 +387,6 @@ static int https_recv_data(int fd, char *buffer, int len, int timeout_ms, struct
 		strncpy(url, sp1+1, HTTPD_URL_LEN - 1);
 		url[HTTPD_URL_LEN - 1] = '\0';
 		
-		log_printf(LOG_DEBUG, "httpd", "url='%s' size=%d", url, strlen(url));
-
 		buf = hfeasy_malloc(201);
 		if (buf == NULL) {
 			log_printf(LOG_ERROR, "httpd", "buf@https_recv_data malloc failed");
@@ -412,8 +410,6 @@ static int https_recv_data(int fd, char *buffer, int len, int timeout_ms, struct
 				r += s;
 				p->callback(url, r);
 				write(fd, buffer, strlen(buffer));
-				log_printf(LOG_DEBUG, "httpd", "'%s' size=%d", url, strlen(buffer));
-				msleep(1000);
 				hfeasy_free(buf);
 				hfeasy_free(url);
 				return 0;
@@ -477,27 +473,42 @@ static void hf_http_server(void)
 
 		close(remotefd);
 	}
-
-	//log_printf(LOG_INFO, "https", "httpd server exit!");
-	//hfeasy_free(https_recv_buf);
-	//hfthread_destroy(NULL);
-	return;
 }
 
 
 
 
 
-static const char *css_page = "* {font-family:sans-serif; font-size:12pt;}\r\n"\
-  "h1 {font-size:16pt; color:black;}\r\n"\
-  "h6 {font-size:10pt; color:black; text-align:center;}\r\n"\
-  ".button-menu {background-color:#ffffff; color:blue; margin: 10px; text-decoration:none}\r\n"\
-  ".button-link {padding:5px 15px; background-color:#0077dd; color:#fff; border:solid 1px #fff; text-decoration:none}\r\n"\
-  ".button-menu:hover {background:#ddddff;}\r\n"\
-  ".button-link:hover {background:#369;}\r\n"\
-  "th {padding:10px; background-color:black; color:#ffffff;}\r\n"\
-  "td {padding:7px;}\r\n"\
-  "table {color:black;}\r\n";
+static const char *css_page =
+  "* {box-sizing:border-box;font-family:Arial,Helvetica,sans-serif;}\r\n"\
+  "body {max-width:1080px;margin:0 auto;padding:24px;background:#10171d;color:#d9e2e8;font-size:14px;line-height:1.5;}\r\n"\
+  "h1 {margin:8px 0 16px;padding-bottom:12px;border-bottom:1px solid #2c3941;color:#f0f5f7;font-size:23px;font-weight:600;letter-spacing:.02em;}\r\n"\
+  "h6 {color:#91a1ab;font-size:11px;text-align:center;}\r\n"\
+  "small {color:#91a1ab;}\r\n"\
+  "hr {height:0;margin:18px 0;border:0;border-top:1px solid #2c3941;}\r\n"\
+  "a {color:#54c7b1;text-decoration:none;}\r\n"\
+  "a:hover {color:#8ae5d2;text-decoration:underline;}\r\n"\
+  "form {margin:14px 0 22px;}\r\n"\
+  "table {width:100%;margin:14px 0 20px;border:1px solid #2b3942;border-collapse:collapse;background:#172128;color:#d9e2e8;}\r\n"\
+  "th {padding:11px 14px;background:#202e36;color:#71d5c1;font-size:12px;font-weight:600;letter-spacing:.06em;text-align:left;text-transform:uppercase;}\r\n"\
+  "td {padding:9px 14px;border-bottom:1px solid #28363e;vertical-align:middle;}\r\n"\
+  "tr:last-child td {border-bottom:0;}\r\n"\
+  "input,select,textarea {max-width:100%;padding:8px 10px;border:1px solid #394a54;border-radius:4px;background:#111a20;color:#e3ebef;font-size:14px;}\r\n"\
+  "input[type=text],input[type=password],select {width:100%;max-width:340px;}\r\n"\
+  "input[type=checkbox],input[type=radio] {width:auto;accent-color:#54c7b1;vertical-align:middle;}\r\n"\
+  "input[type=file] {max-width:100%;}\r\n"\
+  "input[type=submit],button,.button-link {display:inline-block;padding:9px 16px;border:1px solid #54c7b1;border-radius:4px;background:#287f72;color:#f3fffc;font-size:14px;font-weight:600;text-decoration:none;cursor:pointer;}\r\n"\
+  "input[type=submit]:hover,button:hover,.button-link:hover {background:#349687;color:#fff;text-decoration:none;}\r\n"\
+  "button:disabled {opacity:.55;cursor:default;}\r\n"\
+  ".button-menu {display:inline-block;margin:5px;padding:9px 14px;border:1px solid #34454e;border-radius:4px;background:#1a272e;color:#dce7eb;text-decoration:none;}\r\n"\
+  ".button-menu:hover {border-color:#54c7b1;background:#22343a;text-decoration:none;}\r\n"\
+  "#btn_on {background:#287f72;}\r\n"\
+  "#btn_off {border-color:#a75b5b;background:#733e43;}\r\n"\
+  "textarea,pre {max-width:100%;border:1px solid #2b3942;border-radius:4px;background:#111a20;color:#d9e2e8;}\r\n"\
+  "textarea {padding:10px;}\r\n"\
+  "pre {padding:12px;overflow:auto;}\r\n"\
+  "code {color:#8cddcb;}\r\n"\
+  "@media (max-width:640px) {body {padding:14px;} td {padding:8px;} input[type=text],input[type=password],select {max-width:100%;}}\r\n";
 
 void styles_cbk(char *url, char *rsp)
 {
@@ -518,9 +529,11 @@ void USER_FUNC httpd_init(void)
 {
 	struct hfeasy_state* state = config_get_state();
 
+#if 0
 	if(hfnet_start_httpd(HFTHREAD_PRIORITIES_MID)!=HF_SUCCESS) {
 		log_printf(LOG_ERROR, "httpd", "start httpd fail");
 	}
+#endif
 	
 	if(hfthread_create((PHFTHREAD_START_ROUTINE) hf_http_server,
 		"hfhttp_server", HTTPD_STACK_SIZE / 4, NULL, HFTHREAD_PRIORITIES_MID, NULL, NULL) != HF_SUCCESS)

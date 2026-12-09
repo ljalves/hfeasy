@@ -55,6 +55,7 @@ int USER_FUNC app_main(void)
 #endif
 
 	config_init();
+	upgrade_init();
 	network_init();
 	hfeasy_gpio_init();
 	led_init();

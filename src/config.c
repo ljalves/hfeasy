@@ -160,34 +160,6 @@ static void USER_FUNC httpd_page_at(char *url, char *rsp)
 }
 
 
-#if 0
-static const char *firmware_page =
-	"<!DOCTYPE html><html><head><title>HFeasy v%d.%d</title><link rel=\"stylesheet\" href=\"/styles.css\"></head><body>"\
-	"<h1>Firmare</h1><hr>"\
-	"<a href=\"config\">Go back</a>"\
-	"<form action=\"firmware\" method=\"GET\"><table>"\
-	"<th colspan=\"2\">Firmware"\
-	"<tr><td>Update firmware from: <td><input type=\"text\" name=\"fwurl\" value=\"%s\"><td><input type=\"submit\" value=\"Update\">"\
-	"</table></form>"\
-	"<form action=\"firmware\" method=\"GET\"><input type=\"submit\" value=\"Restart\" name=\"restart\"></form>"\
-	"</body></html>";
-
-static void USER_FUNC httpd_page_firmware(char *url, char *rsp)
-{
-	char tmp[100];
-	int ret;
-	
-	ret = httpd_arg_find(url, "fwurl", tmp);
-	if (ret > 0) {
-		httpc_get_fwfile(tmp);
-	}
-
-	sprintf(rsp, firmware_page, HFEASY_VERSION_MAJOR, HFEASY_VERSION_MINOR,
-		"https://github.com/ljalves/hfeasy/releases/download/0v9/HFEASY_UPGRADE.bin" 
-	);
-}
-#endif
-
 static const char *main_page =
 	"<!DOCTYPE html><html><head><title>HFeasy v%d.%d</title><link rel=\"stylesheet\" href=\"/styles.css\"></head><body>"\
 	"<h1>HFeasy v%d.%d</h1><small>build " __DATE__ " " __TIME__ "</small><hr>"\
@@ -206,9 +178,7 @@ static const char *main_page =
 	"<tr><td><a href=\"log\">Logs</a>"\
 	"<tr><td><a href=\"export\" id=\"exp\" download=\"hfeasy-config.json\">Export config</a>"\
 	"<tr><td><a href=\"import\">Import config</a>"\
-	"<tr><td><a href=\"webexport\">Export module web pages</a>"\
-	"<tr><td><a href=\"upgrade\">Upgrade</a>"\
-	"<tr><td><a href=\"hf\">HF</a>"\
+	"<tr><td><a href=\"upgrade\">Upgrade firmware</a>"\
 	"</table>"\
 	"<hr><form action=\"save\" method=\"GET\"><input type=\"submit\" value=\"Save changes to flash and restart\" name=\"save\"></form>"\
 	"<hr><form action=\"save\" method=\"GET\"><input type=\"submit\" value=\"Restart\" name=\"restart\"></form>"\
@@ -232,20 +202,7 @@ static void USER_FUNC httpd_page_main(char *url, char *rsp)
 
 }
 
-static const char *upgrade_page =
-	"<!DOCTYPE html><html><head><title>HFeasy v%d.%d</title><link rel=\"stylesheet\" href=\"/styles.css\"></head><body>"\
-	"<h1>Upgrade</h1><hr><a href=\"/\">Go back</a><br><br>"\
-	"Normal upgrade: <a href=\"/iweb.html\">/iweb.html</a>, <i>Upgrade software</i> (the <i>*_UPGRADE.bin</i> file).<br><br>"\
-	"<b style=\"color:red\">Upgrade customized webpage</b>: it replaces the default upgrade page of the module. "\
-	"<b>A wrong file can make the device inaccessible</b> (only /iweb.html may remain reachable). Do not use it unless you know what you are doing. "\
-	"Export the current pages first: <a href=\"/webexport\">export</a>.<br><br>"\
-	"<a href=\"/iweb.html\">Continue</a>"\
-	"</body></html>";
 
-static void USER_FUNC httpd_page_upgrade(char *url, char *rsp)
-{
-	snprintf(rsp, HTTPD_MAX_PAGE_SIZE - 200, upgrade_page, HFEASY_VERSION_MAJOR, HFEASY_VERSION_MINOR);
-}
 static const char *config_page =
 	"<!DOCTYPE html><html><head><title>HFeasy v%d.%d</title><link rel=\"stylesheet\" href=\"/styles.css\"></head><body>"\
 	"<h1>HFeasy config page</h1><hr>"\
@@ -1071,6 +1028,5 @@ void USER_FUNC config_init(void)
 	httpd_add_page("/status", httpd_page_status, NULL);
 	httpd_add_page("/log", httpd_page_log, NULL);
 	httpd_add_page("/save", httpd_page_save, NULL);
-	httpd_add_page("/upgrade", httpd_page_upgrade, NULL);
 	httpd_add_page("/at", httpd_page_at, NULL);
 }

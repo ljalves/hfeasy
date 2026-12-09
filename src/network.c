@@ -159,7 +159,7 @@ static void USER_FUNC httpd_page_config_wifi(char *url, char *rsp)
 	const char *status = "";
 	int ap_params_ok = 0;
 	
-	tmp = hfeasy_malloc(1450);
+	tmp = hfeasy_malloc(HTTPD_URL_LEN + 350);
 	if (tmp == NULL) {
 		log_printf(LOG_ERROR, "network", "tmp@httpd_page_config_wifi malloc fail");
 		return;

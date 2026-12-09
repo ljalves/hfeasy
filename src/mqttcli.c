@@ -45,14 +45,14 @@ const char *mqtt_discovery_switch = "{\"name\":\"%s\",\"obj_id\":\"%s\",\"unique
 		"\"cmd_t\": \"%s\", \"stat_t\": \"%s\", "\
 		"\"avty_t\": \"%s\", \"pl_avail\": \"Online\", \"pl_not_avail\": \"Offline\","\
 		"\"pl_on\": \"%s\", \"pl_off\": \"%s\","\
-		"\"dev\": {\"name\":\"HFeasy\",\"sw\":\"v%d.%d\",\"mdl\":\"mod%d\",\"identifiers\":[\"%s\"],\"cu\":\"http://%s:8080/\"}}";
+		"\"dev\": {\"name\":\"HFeasy\",\"sw\":\"v%d.%d\",\"mdl\":\"mod%d\",\"identifiers\":[\"%s\"],\"cu\":\"http://%s/\"}}";
 
 const char *mqtt_discovery_dimmer = "{\"name\":\"%s\",\"obj_id\":\"%s\",\"unique_id\":\"%s\", "\
 		"\"cmd_t\":\"%s\",\"stat_t\":\"%s\","\
 		"\"bri_cmd_t\": \"%s\", \"bri_stat_t\": \"%s\", \"bri_scl\": \"%d\", "\
 		"\"avty_t\": \"%s\", \"pl_avail\": \"Online\", \"pl_not_avail\": \"Offline\", "\
 		"\"pl_on\": \"%s\", \"pl_off\":\"%s\","\
-		"\"dev\": {\"name\":\"HFeasy\",\"sw\":\"v%d.%d\",\"mdl\":\"mod%d\",\"identifiers\":[\"%s\"],\"cu\":\"http://%s:8080/\"}}";
+		"\"dev\": {\"name\":\"HFeasy\",\"sw\":\"v%d.%d\",\"mdl\":\"mod%d\",\"identifiers\":[\"%s\"],\"cu\":\"http://%s/\"}}";
 
 enum {
 	MQTTCLI_STATE_IDLE = 0,
