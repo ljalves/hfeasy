@@ -7,7 +7,7 @@
 #define hfeasy_malloc(__size)   hfmem_malloc(__size)
 #define hfeasy_free(__ptr)       hfmem_free(__ptr)
 
-#if defined(LPXX00)
+#if defined(__LPXX00__)
 #define HFEASY_MONITOR_STACK
 #endif
 
