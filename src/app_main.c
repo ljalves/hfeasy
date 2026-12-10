@@ -27,7 +27,7 @@ const hfat_cmd_t user_define_at_cmds_table[] = {
 	{NULL,NULL,NULL,NULL}
 };
 
-static void USER_FUNC memmory_monitor_cbk(hftimer_handle_t *timer)
+static void USER_FUNC memmory_monitor_cbk(hftimer_handle_t timer)
 {
 	log_printf(LOG_DEBUG, "main", "free memory %u bytes", hfsys_get_memory());
 }
