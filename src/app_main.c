@@ -27,20 +27,14 @@ const hfat_cmd_t user_define_at_cmds_table[] = {
 	{NULL,NULL,NULL,NULL}
 };
 
-void app_init(void)
-{
-	log_printf(LOG_INFO, "main", "HFeasy started...");
-}
-
-
-static void memmory_monitor_cbk(void *arg)
+static void USER_FUNC memmory_monitor_cbk(hftimer_handle_t *timer)
 {
 	log_printf(LOG_DEBUG, "main", "free memory %u bytes", hfsys_get_memory());
 }
 
-
 int USER_FUNC app_main(void)
 {
+	process_init();
 	hfdbg_set_level(HFEASY_HF_DEBUG_LEVEL);
 #ifdef HFEASY_LOG_UART
 	if(hfnet_start_uart(HFTHREAD_PRIORITIES_LOW, (hfnet_callback_t)NULL) != HF_SUCCESS)
@@ -51,7 +45,7 @@ int USER_FUNC app_main(void)
 						hfsys_get_sdk_version(), __DATE__, __TIME__);
 	
 #if HFEASY_LOG_LEVEL >= LOG_DEBUG
-	hftimer_start(hftimer_create("memmon", 5000, true, HFTIMER_ID_DN+1, memmory_monitor_cbk, 0));
+	hftimer_start(hfeasy_timer_create("memmon", 5000, true, HFTIMER_ID_MEMMON, memmory_monitor_cbk, 0));
 #endif
 
 	config_init();

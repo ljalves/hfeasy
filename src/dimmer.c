@@ -109,10 +109,10 @@ static void USER_FUNC switch_up_timer_cbk(hftimer_handle_t htimer)
 
 static void USER_FUNC switch_up_irqhandler(uint32_t arg1, uint32_t arg2)
 {
-	static hftimer_handle_t dimmer_kup_timer = NULL;
+	hftimer_handle_t *dimmer_kup_timer = hfeasy_timer_get(HFTIMER_ID_UP);
 
 	if(dimmer_kup_timer == NULL)
-		dimmer_kup_timer = hftimer_create("key_up_debounce", 30, false, HFTIMER_ID_UP, switch_up_timer_cbk, 0);
+		hfeasy_timer_create("key_up_debounce", 30, false, HFTIMER_ID_UP, switch_up_timer_cbk, 0);
 
 	is_first_sw = 1;
 	hftimer_change_period(dimmer_kup_timer, 30);
@@ -139,10 +139,10 @@ static void USER_FUNC switch_dn_timer_cbk( hftimer_handle_t htimer )
 
 static void USER_FUNC switch_dn_irqhandler(uint32_t arg1, uint32_t arg2)
 {
-	static hftimer_handle_t dimmer_kdn_timer = NULL;
+	hftimer_handle_t *dimmer_kdn_timer = hfeasy_timer_get(HFTIMER_ID_DN);
 
 	if (dimmer_kdn_timer == NULL)
-		dimmer_kdn_timer = hftimer_create("key_down_debounce", 30, false, HFTIMER_ID_DN, switch_dn_timer_cbk, 0);
+		hfeasy_timer_create("key_down_debounce", 30, false, HFTIMER_ID_DN, switch_dn_timer_cbk, 0);
 
 	is_first_sw = 1;
 	hftimer_change_period(dimmer_kdn_timer, 30);

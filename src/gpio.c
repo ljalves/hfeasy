@@ -289,7 +289,6 @@ int hf_gpio_fid_to_pid_map_table[HFM_MAX_FUNC_CODE]=
 
 const int *gpio = NULL;
 
-static hftimer_handle_t debounce_timer, recovery_timer;
 static volatile uint8_t key_counter = 0, recovery_counter = 0;
 
 
@@ -408,6 +407,7 @@ volatile static int irq_flag = 0;
 static void USER_FUNC debounce_timer_handler(hftimer_handle_t timer)
 {
 	struct hfeasy_state *state = config_get_state();
+	hftimer_handle_t *recovery_timer = hfeasy_timer_get(HFTIMER_ID_RECOVERY);
 
 	if (state->func_state & FUNC_BTN_PUSH) {
 		if (gpio_get_state(GPIO_SWITCH_PUSH) == 0) {
@@ -441,6 +441,7 @@ static void USER_FUNC debounce_timer_handler(hftimer_handle_t timer)
 
 static void USER_FUNC switch_irqhandler_toggle(uint32_t arg1, uint32_t arg2)
 {
+	hftimer_handle_t *debounce_timer = hfeasy_timer_get(HFTIMER_ID_DEBOUNCE);
 	if (key_counter == 0) {
 		key_counter++;
 	}
@@ -472,7 +473,7 @@ void button_handler(void)
 	while(1) {
 		STACK_MONITOR("button_handler", GPIO_BUTTON_THREAD_STACK_SIZE);
 		if (irq_flag & 1) {
-			hftimer_start(debounce_timer);
+			hftimer_start(hfeasy_timer_get(HFTIMER_ID_DEBOUNCE));
 			irq_flag &= ~1;
 		}
 		if (irq_flag & 2) {
@@ -546,14 +547,11 @@ void USER_FUNC hfeasy_gpio_init(void)
 		state->func_state |= FUNC_BTN_PUSH;
 	}
 	
-	debounce_timer = hftimer_create("debouncer", state->cfg.debounce_time, false, HFTIMER_ID_DEBOUNCE, debounce_timer_handler, 0);
-	if (debounce_timer == NULL) {
+	if (hfeasy_timer_create("debouncer", state->cfg.debounce_time, false, HFTIMER_ID_DEBOUNCE, debounce_timer_handler, 0) == NULL)
 		log_printf(LOG_ERROR, "gpio", "gpio: error creating debounce timer");
-	}
-	recovery_timer = hftimer_create("recovery", state->cfg.recovery_time, false, HFTIMER_ID_RECOVERY, recovery_timer_handler, 0);
-	if (recovery_timer == NULL) {
+
+	if (hfeasy_timer_create("recovery", state->cfg.recovery_time, false, HFTIMER_ID_RECOVERY, recovery_timer_handler, 0) == NULL)
 		log_printf(LOG_ERROR, "gpio", "gpio: error creating recovery timer");
-	}
 
 	if (state->func_state & FUNC_BTN_PUSH) {
 		if(hfthread_create((PHFTHREAD_START_ROUTINE) button_handler, "button_handler", GPIO_BUTTON_THREAD_STACK_SIZE / 4, NULL, HFTHREAD_PRIORITIES_LOW, NULL, NULL) != HF_SUCCESS) {
@@ -580,6 +578,6 @@ void USER_FUNC gpio_deinit(void)
 		state->func_state &= ~FUNC_BTN_PUSH;
 	}
 	
-	hftimer_delete(debounce_timer);
-	hftimer_delete(recovery_timer);
+	hftimer_delete(hfeasy_timer_get(HFTIMER_ID_DEBOUNCE));
+	hftimer_delete(hfeasy_timer_get(HFTIMER_ID_RECOVERY));
 }

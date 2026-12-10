@@ -19,7 +19,7 @@ extern unsigned long uxTaskGetStackHighWaterMark(void *task);
     unsigned int _now = hfsys_get_time(); \
     unsigned free_b = (unsigned)uxTaskGetStackHighWaterMark(NULL); \
     if (_now > (_last + 5000)) { _last = _now; \
-        u_printf("[DEBUG:stackmon] %s stack %u fre %u\n", __name, __stack_size, free_b); } \
+        u_printf("[DEBUG:stackmon] %s stack %u free %u\n", __name, __stack_size, free_b); } \
     if (free_b == 0) \
         u_printf("[PANIC:stackmon] stack full for thread %s!!!\n", __name); \
     else if (free_b <= (__stack_size*0.25)) \
@@ -32,6 +32,5 @@ void report_stack(const char *name, unsigned stack_bytes);
 #define STACK_MONITOR(__name, __stack_size) {}
 #define report_stack(...) {}
 #endif
-
 
 #endif /* _MM_H_ */

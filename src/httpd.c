@@ -227,52 +227,6 @@ int USER_FUNC httpd_add_page(const char *url, void (*callback)(char *url, char *
 	return 0;
 }
 
-
-static int USER_FUNC httpd_callback(char *url, char *rsp)
-{
-	struct hfeasy_state* state = config_get_state();
-	struct httpd_page *p = httpd_pages;
-//	char buf[50], *a;
-	char *r = rsp;
-	int s;
-	
-	/* change internal page url to /hf */
-	if (strcmp(url, "/hf") == 0) {
-		strcpy(url, "/");
-		return -1;
-	}
-	
-	if (strcmp(url, "/") == 0) {
-		s = sprintf(r, http_header, "html", state->cfg.httpd_settings & HTTPD_CORS ? HTTPD_CORS_HEADER : "");
-		r += s;
-		strcat(r, redirect_page);
-		return 0;
-	}
-	
-	/*
-	
-	while (p->url != NULL) {
-		strncpy(buf, url, 50);
-		buf[49] = '\0';
-		a = strchr(buf, '?');
-		if (a != NULL)
-			*a = '\0';
-		if (strcmp(p->url, buf) == 0) {
-			if (p->type != NULL)
-				s = sprintf(r, http_header, p->type, state->cfg.httpd_settings & HTTPD_CORS ? HTTPD_CORS_HEADER : "");
-			else
-				s = sprintf(r, http_header, "html", state->cfg.httpd_settings & HTTPD_CORS ? HTTPD_CORS_HEADER : "");
-			r += s;
-			p->callback(url, r);
-			u_printf("'%s' size=%d\r\n", url, strlen(rsp));
-			return 0;
-		}
-		p++;
-	}*/
-	
-	return -1;
-}
-
 static int http_get_alldata_len(char *data)
 {
 	char *p1 = NULL, *p2 = NULL;
@@ -422,11 +376,11 @@ static int https_recv_data(int fd, char *buffer, int len, int timeout_ms, struct
 	return -1;
 }
 
-#define HTTPD_STACK_SIZE (1024)
+#define HTTPD_STACK_SIZE (1024*2)
 
 
 
-static void hf_http_server(void)
+static void hfeasy_http_server(void)
 {
 	char *https_recv_buf;
 	struct sockaddr_in local_addr, remote_addr;
@@ -474,8 +428,6 @@ static void hf_http_server(void)
 		close(remotefd);
 	}
 }
-
-
 
 
 
@@ -529,20 +481,10 @@ void USER_FUNC httpd_init(void)
 {
 	struct hfeasy_state* state = config_get_state();
 
-#if 0
-	if(hfnet_start_httpd(HFTHREAD_PRIORITIES_MID)!=HF_SUCCESS) {
-		log_printf(LOG_ERROR, "httpd", "start httpd fail");
-	}
-#endif
-	
-	if(hfthread_create((PHFTHREAD_START_ROUTINE) hf_http_server,
+	if(hfthread_create((PHFTHREAD_START_ROUTINE) hfeasy_http_server,
 		"hfhttp_server", HTTPD_STACK_SIZE / 4, NULL, HFTHREAD_PRIORITIES_MID, NULL, NULL) != HF_SUCCESS)
 		log_printf(LOG_ERROR, "httpd", "error starting http server thread");
 
-	/* register url handler callback */
-	if (hfhttpd_url_callback_register(httpd_callback, state->cfg.httpd_settings & HTTPD_AUTH) != HF_SUCCESS)
-		log_printf(LOG_ERROR, "httpd", "error registering url callback");
-	
 	httpd_add_page("/styles.css", styles_cbk, "css");
 	httpd_add_page("/iweb.html", iweb_redirect_cbk, "html");
 	httpd_add_page("/hf", hf_redirect_cbk, "html");

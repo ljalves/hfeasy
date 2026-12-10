@@ -202,8 +202,6 @@ const char *songs[] = {
 #define isdigit(n) (n >= '0' && n <= '9')
 
 
-static hftimer_handle_t buzzer_timer;
-
 struct buzzer_sound {
 	uint16_t func;
 	uint16_t freq;
@@ -408,7 +406,7 @@ static void USER_FUNC buzzer_timer_handler(hftimer_handle_t timer)
 			//u_printf("starting tune %d %d\r\n", bpm, wholenote);
 			
 			state = 1;
-			hftimer_start(buzzer_timer);
+			hftimer_start(timer);
 			break;
 		case 1:
 			hfgpio_pwm_disable(GPIO_BUZZER);
@@ -524,20 +522,20 @@ static void USER_FUNC buzzer_timer_handler(hftimer_handle_t timer)
 			if (buzzer_state.cnt >= buzzer_state.tone->time) {
 				buzzer_state.tone++;
 				buzzer_state.cnt = 0;
-				hftimer_start(buzzer_timer);
+				hftimer_start(timer);
 				break;
 			} else if (buzzer_state.cnt == 0) {
 				hfgpio_pwm_enable(GPIO_BUZZER, buzzer_state.tone->freq, 1);
 			}
 			buzzer_state.cnt++;
-			hftimer_start(buzzer_timer);
+			hftimer_start(timer);
 			break;
 		case BUZZER_FUNC_INC:
 		case BUZZER_FUNC_DEC:
 			if (buzzer_state.cnt == buzzer_state.tone->time) {
 				buzzer_state.tone++;
 				buzzer_state.cnt = 0;
-				hftimer_start(buzzer_timer);
+				hftimer_start(timer);
 				break;
 			} else if (buzzer_state.cnt == 0) {
 				buzzer_state.freq = buzzer_state.tone->freq;
@@ -548,13 +546,12 @@ static void USER_FUNC buzzer_timer_handler(hftimer_handle_t timer)
 				buzzer_state.freq += buzzer_state.tone->value;
 			else
 				buzzer_state.freq -= buzzer_state.tone->value;
-			hftimer_start(buzzer_timer);
+			hftimer_start(timer);
 			break;
 	}
 }
 #endif
 #else
-static hftimer_handle_t buzzer_timer;
 
 static void USER_FUNC buzzer_timer_handler(hftimer_handle_t timer)
 {
@@ -563,7 +560,9 @@ static void USER_FUNC buzzer_timer_handler(hftimer_handle_t timer)
 
 void USER_FUNC buzzer_play(uint8_t tone)
 {
-	hftimer_stop(buzzer_timer);
+	hftimer_handle_t *t = hfeasy_timer_get(HFTIMER_ID_BUZZER);
+
+	hftimer_stop(t);
 	hfgpio_pwm_disable(GPIO_BUZZER);
 	hfgpio_fset_out_low(GPIO_BUZZER);
 
@@ -572,12 +571,11 @@ void USER_FUNC buzzer_play(uint8_t tone)
 	buzzer_state.tone = buzzer_tones[tone];
 
 	buzzer_state.song = songs[tone];
+	hftimer_change_period(t, 100);
 #else
 	(void) tone;
 	return;
 #endif
-
-	hftimer_change_period(buzzer_timer, 100);
 }
 
 void USER_FUNC buzzer_init(void)
@@ -587,18 +585,19 @@ void USER_FUNC buzzer_init(void)
 		return;
 	
 	hfgpio_configure_fpin(GPIO_BUZZER, HFM_IO_OUTPUT_0);
-	buzzer_timer = hftimer_create("buzzer", 10, false, HFTIMER_ID_BUZZER, buzzer_timer_handler, 0);
+	hfeasy_timer_create("buzzer", 10, false, HFTIMER_ID_BUZZER, buzzer_timer_handler, 0);
 	state->func_state |= FUNC_BUZZER;
 }
 
 void USER_FUNC buzzer_deinit(void)
 {
 	struct hfeasy_state *state = config_get_state();
+	hftimer_handle_t *t = hfeasy_timer_get(HFTIMER_ID_BUZZER);
 
 	if (state->func_state & FUNC_BUZZER) {
 		hfgpio_configure_fpin(GPIO_BUZZER, HFM_IO_TYPE_INPUT);
-		hftimer_stop(buzzer_timer);
-		hftimer_delete(buzzer_timer);
+		hftimer_stop(t);
+		hftimer_delete(t);
 		state->func_state &= ~FUNC_BUZZER;
 	}
 }

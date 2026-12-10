@@ -25,7 +25,6 @@ SOFTWARE.
 
 #define MAX_LED_ACTION_LEN 15
 
-static hftimer_handle_t led_timer[2];
 static char *led_actions[2];
 static uint8_t led_idx[2] = {0, 0};
 
@@ -104,18 +103,32 @@ static void USER_FUNC led_timer_handler(hftimer_handle_t timer)
 void USER_FUNC led_ctrl(uint8_t led, char *a)
 {
 	struct hfeasy_state *state = config_get_state();
-	
-	int f = (led == 0) ? FUNC_LED1 : FUNC_LED2;
+	hftimer_handle_t *led_timer;
+	int f;
+
+	switch (led) {
+		case 0:
+			f = FUNC_LED1;
+			led_timer = hfeasy_timer_get(HFTIMER_ID_LED1);
+			break;
+		case 1:
+			f = FUNC_LED2;
+			led_timer = hfeasy_timer_get(HFTIMER_ID_LED2);
+			break;
+		default:
+			log_printf(LOG_ERROR, "led", "invalid ctrl led %d", led);
+			return;
+	}
 	
 	if (state->func_state & f) {
 		if (state->cfg.led[led] == LED_CONFIG_OFF) {
 			set_led(led, 0);
 		} else {
-			hftimer_stop(led_timer[led]);
+			hftimer_stop(led_timer);
 			strncpy(led_actions[led], a, MAX_LED_ACTION_LEN);
 			led_actions[led][MAX_LED_ACTION_LEN] = '\0';
 			led_idx[led] = 0;
-			hftimer_change_period(led_timer[led], 10);
+			hftimer_change_period(led_timer, 10);
 		}
 	}
 }
@@ -158,7 +171,7 @@ void USER_FUNC led_init(void)
 
 			led_idx[i] = 0;
 			led_actions[i][0] = '\0';
-			led_timer[i] = hftimer_create(tmr_name, 1, false, tmr_id, led_timer_handler, 0);
+			hfeasy_timer_create(tmr_name, 1, false, tmr_id, led_timer_handler, 0);
 			
 			state->func_state |= f;
 		}
@@ -173,13 +186,13 @@ void USER_FUNC led_deinit(void)
 
 	if (state->func_state & FUNC_LED1) {
 		hfgpio_configure_fpin(GPIO_LED1, HFM_IO_TYPE_INPUT);
-		hftimer_delete(led_timer[0]);
+		hftimer_delete(hfeasy_timer_get(HFTIMER_ID_LED1));
 		hfeasy_free(led_actions[0]);
 		state->func_state &= ~FUNC_LED1;
 	}
 	if (state->func_state & FUNC_LED2) {
 		hfgpio_configure_fpin(GPIO_LED2, HFM_IO_TYPE_INPUT);
-		hftimer_delete(led_timer[1]);
+		hftimer_delete(hfeasy_timer_get(HFTIMER_ID_LED2));
 		hfeasy_free(led_actions[1]);
 		state->func_state &= ~FUNC_LED2;
 	}

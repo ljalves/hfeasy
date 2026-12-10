@@ -25,24 +25,13 @@
 #include "network.h"
 #include "mm.h"
 #include "upgrade.h"
+#include "process.h"
 
 
 #define HFEASY_VERSION_MAJOR	1
 #define HFEASY_VERSION_MINOR	2
 
-enum {
-	HFTIMER_ID_DEBOUNCE = 0,
-	HFTIMER_ID_RECOVERY,
-	HFTIMER_ID_BUZZER,
-	HFTIMER_ID_RESET,
-	HFTIMER_ID_LED1,
-	HFTIMER_ID_LED2,
-	HFTIMER_ID_DIMMER,
-	HFTIMER_ID_UP,
-	HFTIMER_ID_DN,
-	HFTIMER_ID_WIFIMON,
-	HFTIMER_ID_MEMMON
-};
+
 
 #define HFEASY_HF_DEBUG_LEVEL DEBUG_LEVEL_CLOSE
 
@@ -54,6 +43,6 @@ enum {
 };
 
 #define HFEASY_LOG_LEVEL LOG_WARN
-//#define HFEASY_LOG_UART
+#undef HFEASY_LOG_UART
 
 #endif

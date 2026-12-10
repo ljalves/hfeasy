@@ -34,7 +34,6 @@ static char *log_buf = NULL;
 
 
 struct hfeasy_state state;
-static hftimer_handle_t reset_timer;
 
 #if defined(__LPXX00__)
 
@@ -105,7 +104,7 @@ static void USER_FUNC reboot_timer_handler(hftimer_handle_t timer)
 
 void USER_FUNC reboot(void)
 {
-	hftimer_start(reset_timer);
+	hftimer_start(hfeasy_timer_get(HFTIMER_ID_RESET));
 }
 
 static const char *config_page_save =
@@ -1018,7 +1017,7 @@ void USER_FUNC config_init(void)
 	if (hfsys_register_system_event(sys_event_callback) != HF_SUCCESS)
 		log_printf(LOG_ERROR, "config", "error registering system event callback");
 
-	reset_timer = hftimer_create("reboot", 2000, false, HFTIMER_ID_RESET, reboot_timer_handler, 0);
+	hfeasy_timer_create("reboot", 2000, false, HFTIMER_ID_RESET, reboot_timer_handler, 0);
 	
 	/* register webpages */
 	httpd_add_page("/", httpd_page_main, NULL);
