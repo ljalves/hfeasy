@@ -3,29 +3,25 @@
 #endif
 #include "hfeasy.h"
 
-#define HTTP_SERVER_PORT	80
+#define HTTPD_STACK_SIZE (1024*2)
+#define HTTPD_SERVER_PORT	80
 #define HTTPD_MAX_PAGES		32
-
 #define HTTPD_RECV_TIMEOUT 3000
-
 #define HTTPD_CORS_HEADER "Access-Control-Allow-Origin: *\r\n"
 
+struct httpd_page {
+	const char *url;
+	void (*callback) (char *url, char *rsp);
+	const char *type;
+} httpd_pages[HTTPD_MAX_PAGES] = {
+	{ .url = NULL },
+};
 
-
-extern int HSF_API hfhttpd_url_callback_register(hfhttpd_url_callback_t callback, int flag);
 
 static const char *http_header = "HTTP/1.1 200 OK\r\n"\
 "Content-type: text/%s\r\n%s"\
 "Server: HFEASY\r\n"
 "Connection: close\r\n\r\n";
-
-static const char *redirect_page	=
-	"<!DOCTYPE html><html><head>"\
-	"<script language=\"JavaScript\">"\
-	"document.write('<meta http-equiv=\"refresh\" content=\"0;url=' + window.location.protocol + '//' + window.location.hostname + ':8080/\"/>');"\
-	"</script>"\
-	"</head><body>"\
-	"</body></html>";
 
 static const char *auth_page =
 	"HTTP/1.0 401 Unauthorized\r\n"\
@@ -42,13 +38,6 @@ static const char *auth_page =
 	"</BODY></HTML>";
 
 
-struct httpd_page {
-	const char *url;
-	void (*callback) (char *url, char *rsp);
-	const char *type;
-} httpd_pages[HTTPD_MAX_PAGES] = {
-	{ .url = NULL },
-};
 
 static void b64dec(char *src, char *dst)
 {
@@ -164,35 +153,35 @@ static void USER_FUNC convert_ascii(char *str)
 
 int USER_FUNC httpd_arg_find(char *url, char *arg, char *val)
 {
-	char *a, *s, *buf;
-	int ret = 0;
+	char *st, *d, *a, *v;
+	int ret = 0, done = 0;
 	
-	a = strchr(url, '?');
-	if (a == NULL)
+	st = strchr(url, '?');
+	if (st == NULL)
 		return 0;
 
-	buf = hfeasy_malloc(strlen(a) + 1);
-	if (buf == NULL)
-		return 0;
-	strcpy(buf, a + 1);
-	convert_ascii(buf);
-	a = strtok(buf, "&");
-	while (a != NULL) {
-		s = strchr(a, '=');
-		if (s != NULL)
-			*s = '\0';
-		if (strcmp(arg, a) == 0) {
-			if (s == NULL || val == NULL) {
-				ret = 2;
-			} else {
-				strcpy(val, s + 1);
-				ret = 1;
+	a = strtok_r(++st, "&", &d);
+	while ( a != NULL) {
+		if (!done) {
+			v = strchr(a, '=');
+			if (v != NULL)
+				*v = '\0';
+			if (strcmp(arg, a) == 0) {
+				if (v == NULL || val == NULL) {
+					ret = 2;
+				} else {
+					strcpy(val, v + 1);
+					ret = 1;
+				}
+				done = 1;
 			}
-			break;
+			if (v != NULL)
+				*v = '=';
 		}
-		a = strtok(NULL, "&");
+		a = strtok_r(NULL, "&", &d);
+		if (a != NULL)
+			a[-1] = '&';
 	}
-	hfeasy_free(buf);
 	return ret;
 }
 
@@ -304,7 +293,7 @@ static void http_send_error(int fd, const char *status, const char *message)
 		write(fd, response, len);
 }
 
-static int https_recv_data(int fd, char *buffer, int len, int timeout_ms, struct sockaddr_in *s)
+static int http_recv_data(int fd, char *buffer, int len, int timeout_ms, struct sockaddr_in *s)
 {
 	struct hfeasy_state* state = config_get_state();
 	fd_set fdR;
@@ -365,8 +354,7 @@ static int https_recv_data(int fd, char *buffer, int len, int timeout_ms, struct
 
 	if (recvLen > 5) {
 		struct httpd_page *p = httpd_pages;
-		char *buf, *a;
-		char *r = buffer;
+		char *a, *r = buffer;
 		char *url;
 		char *sp1, *sp2, *body;
 		size_t target_len, url_len, route_len;
@@ -429,53 +417,42 @@ static int https_recv_data(int fd, char *buffer, int len, int timeout_ms, struct
 			url_len += (size_t)body_len;
 		}
 		url[url_len] = '\0';
-		
-		buf = hfeasy_malloc(201);
-		if (buf == NULL) {
-			log_printf(LOG_ERROR, "httpd", "buf@https_recv_data malloc failed");
-			hfeasy_free(url);
-			return -1;
-		}
+		convert_ascii(url);
 		
 		a = strchr(url, '?');
 		route_len = a == NULL ? strlen(url) : (size_t)(a - url);
 		if (route_len >= 201) {
-			hfeasy_free(buf);
+			//hfeasy_free(buf);
 			hfeasy_free(url);
 			http_send_error(fd, "414 URI Too Long", "Request path exceeds routing limit");
 			return -1;
 		}
-		memcpy(buf, url, route_len);
-		buf[route_len] = '\0';
+		url[route_len] = '\0';
 
 		while (p->url != NULL) {
 			int s;
 			struct hfeasy_state* state = config_get_state();
-			if (strcmp(p->url, buf) == 0) {
+			if (strcmp(p->url, url) == 0) {
 				if (p->type != NULL)
 					s = sprintf(r, http_header, p->type, state->cfg.httpd_settings & HTTPD_CORS ? HTTPD_CORS_HEADER : "");
 				else
 					s = sprintf(r, http_header, "html", state->cfg.httpd_settings & HTTPD_CORS ? HTTPD_CORS_HEADER : "");
 				r += s;
+				if (a != NULL)
+					url[route_len] = '?';
 				p->callback(url, r);
 				write(fd, buffer, strlen(buffer));
-				hfeasy_free(buf);
 				hfeasy_free(url);
 				return 0;
 			}
 			p++;
 		}
-		hfeasy_free(buf);
 		hfeasy_free(url);
 	}
 	return -1;
 }
 
-#define HTTPD_STACK_SIZE (1024*2)
-
-
-
-static void hfeasy_http_server(void)
+static void hfeasy_httpd(void)
 {
 	char *https_recv_buf;
 	struct sockaddr_in local_addr, remote_addr;
@@ -487,7 +464,7 @@ static void hfeasy_http_server(void)
 		return;
 	}
 	local_addr.sin_family = AF_INET;
-	local_addr.sin_port = htons(HTTP_SERVER_PORT);
+	local_addr.sin_port = htons(HTTPD_SERVER_PORT);
 	local_addr.sin_len = sizeof(local_addr);
 	local_addr.sin_addr.s_addr = INADDR_ANY;
 
@@ -503,7 +480,7 @@ static void hfeasy_http_server(void)
 		return;
 	}
 
-	log_printf(LOG_INFO, "httpd", "https_server start, port=%d", HTTP_SERVER_PORT);
+	log_printf(LOG_INFO, "httpd", "https_server start, port=%d", HTTPD_SERVER_PORT);
 	
 	int len = sizeof(remote_addr);
 	while(1) {
@@ -513,7 +490,7 @@ static void hfeasy_http_server(void)
 			https_recv_buf = hfeasy_malloc(HTTPD_RECV_BUF_LEN);
 			if (https_recv_buf) {
 				memset(https_recv_buf, 0, HTTPD_RECV_BUF_LEN);
-				https_recv_data(remotefd, https_recv_buf, HTTPD_RECV_BUF_LEN-1, HTTPD_RECV_TIMEOUT, &remote_addr);
+				http_recv_data(remotefd, https_recv_buf, HTTPD_RECV_BUF_LEN-1, HTTPD_RECV_TIMEOUT, &remote_addr);
 				hfeasy_free(https_recv_buf);
 			} else {
 				log_printf(LOG_ERROR, "httpd", "https_recv_buf@https_recv_data malloc fail");
@@ -566,7 +543,7 @@ void USER_FUNC httpd_init(void)
 {
 	struct hfeasy_state* state = config_get_state();
 
-	if(hfthread_create((PHFTHREAD_START_ROUTINE) hfeasy_http_server,
+	if(hfthread_create((PHFTHREAD_START_ROUTINE) hfeasy_httpd,
 		"hfhttp_server", HTTPD_STACK_SIZE / 4, NULL, HFTHREAD_PRIORITIES_MID, NULL, NULL) != HF_SUCCESS)
 		log_printf(LOG_ERROR, "httpd", "error starting http server thread");
 
