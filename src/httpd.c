@@ -229,25 +229,88 @@ int USER_FUNC httpd_add_page(const char *url, void (*callback)(char *url, char *
 
 static int http_get_alldata_len(char *data)
 {
-	char *p1 = NULL, *p2 = NULL;
-	int headLen=0, bodyLen = 0;
-	
-	p1 = strstr(data,"\r\n\r\n");
-	if(p1 == NULL)
+	char *header_end;
+	char *line_end;
+	char *line;
+	char *colon;
+	char *value;
+	int header_len;
+	int content_len = 0;
+	int have_content_len = 0;
+	int parsed_len;
+	int i;
+
+	header_end = strstr(data, "\r\n\r\n");
+	if (header_end == NULL)
 		return -1;
 
-	headLen = p1 - data + 4;
-	
-	p1 = strstr(data, "Content-Length");
-	if(p1 == NULL)
-		p1 = strstr(data, "Content-length");
-	if(p1 == NULL)
-			return -1;
+	header_len = (int)(header_end - data) + 4;
+	line_end = strstr(data, "\r\n");
+	if (line_end == NULL || line_end > header_end)
+		return -2;
 
-	p2 = p1 + strlen("Content-Length") + 2; 
-	bodyLen = atoi(p2);
-	
-	return headLen + bodyLen;
+	line = line_end + 2;
+	while (line < header_end) {
+		line_end = strstr(line, "\r\n");
+		if (line_end == NULL || line_end > header_end)
+			return -2;
+
+		colon = memchr(line, ':', (size_t)(line_end - line));
+		if (colon != NULL && colon - line == (int)strlen("Content-Length")) {
+			static const char content_length_name[] = "content-length";
+			for (i = 0; i < (int)sizeof(content_length_name) - 1; i++) {
+				char ch = line[i];
+				if (ch >= 'A' && ch <= 'Z')
+					ch = (char)(ch - 'A' + 'a');
+				if (ch != content_length_name[i])
+					break;
+			}
+			if (i == (int)sizeof(content_length_name) - 1) {
+				value = colon + 1;
+				while (value < line_end && (*value == ' ' || *value == '\t'))
+					value++;
+				if (value == line_end || *value < '0' || *value > '9')
+					return -2;
+
+				parsed_len = 0;
+				while (value < line_end && *value >= '0' && *value <= '9') {
+					if (parsed_len > (INT_MAX - (*value - '0')) / 10)
+						return -2;
+					parsed_len = parsed_len * 10 + (*value++ - '0');
+				}
+				while (value < line_end && (*value == ' ' || *value == '\t'))
+					value++;
+				if (value != line_end ||
+						(have_content_len && parsed_len != content_len))
+					return -2;
+				content_len = parsed_len;
+				have_content_len = 1;
+			}
+		}
+		line = line_end + 2;
+	}
+
+	if (!have_content_len) {
+		if (memcmp(data, "POST ", 5) == 0)
+			return -3;
+		return header_len;
+	}
+	if (content_len > INT_MAX - header_len)
+		return -2;
+	return header_len + content_len;
+}
+
+static void http_send_error(int fd, const char *status, const char *message)
+{
+	char response[192];
+	int len;
+
+	len = snprintf(response, sizeof(response),
+			"HTTP/1.1 %s\r\nContent-Type: text/plain\r\n"
+			"Connection: close\r\nContent-Length: %u\r\n\r\n%s",
+			status, (unsigned)strlen(message), message);
+	if (len > 0 && len < (int)sizeof(response))
+		write(fd, response, len);
 }
 
 static int https_recv_data(int fd, char *buffer, int len, int timeout_ms, struct sockaddr_in *s)
@@ -256,52 +319,67 @@ static int https_recv_data(int fd, char *buffer, int len, int timeout_ms, struct
 	fd_set fdR;
 	struct timeval timeout;
 	int ret, tmpLen, recvLen = 0;
-	int contenLen=0;
+	int request_len = -1;
+	int header_len;
+	int body_len;
+	int is_post;
 
-	while(1) {
-		if(recvLen <= 0) {
+	while (recvLen < len) {
+		if (recvLen <= 0) {
 			timeout.tv_sec = timeout_ms / 1000;
 			timeout.tv_usec = timeout_ms % 1000 * 1000;
 		} else {
-			timeout.tv_sec = 0;
-			timeout.tv_usec = 100 * 1000;
+			timeout.tv_sec = HTTPD_RECV_TIMEOUT / 1000;
+			timeout.tv_usec = (HTTPD_RECV_TIMEOUT % 1000) * 1000;
 		}
 		FD_ZERO(&fdR);
 		FD_SET(fd, &fdR);
 		ret = select(fd + 1, &fdR, NULL, NULL, &timeout);
 		if (ret <= 0) {
-			break;
-		} else if (FD_ISSET(fd, &fdR)) {
-			tmpLen = read(fd, buffer + recvLen, len - recvLen);
-			//log_printf("read... %d %d", recvLen, tmpLen);
-
-			if(tmpLen <= 0)
-				break;
-
-			recvLen += tmpLen;
-
-			contenLen = http_get_alldata_len(buffer);
-			if((contenLen > 0) && (recvLen >= contenLen))
-				break;
+			if (recvLen > 0)
+				log_printf(LOG_WARN, "httpd", "request incomplete (received %d bytes, expected %d)",
+						recvLen, request_len);
+			return -1;
 		}
+
+		if (!FD_ISSET(fd, &fdR))
+			continue;
+		tmpLen = read(fd, buffer + recvLen, len - recvLen);
+		if (tmpLen <= 0)
+			return -1;
+
+		recvLen += tmpLen;
+		buffer[recvLen] = '\0';
+		request_len = http_get_alldata_len(buffer);
+		if (request_len == -1)
+			continue;
+		if (request_len == -2) {
+			http_send_error(fd, "400 Bad Request", "Invalid request headers");
+			return -1;
+		}
+		if (request_len == -3) {
+			http_send_error(fd, "411 Length Required", "POST requires Content-Length");
+			return -1;
+		}
+		if (request_len > len) {
+			http_send_error(fd, "413 Payload Too Large", "Request exceeds server buffer");
+			return -1;
+		}
+		if (recvLen >= request_len)
+			break;
 	}
 
-	//log_printf(LOG_DEBUG, "httpd", "contentLen=%d recvLen=%d", contenLen, recvLen);
-	buffer[recvLen++] = '\0';
-	
-	
-	//ignore favicon.ico
-	//if((recvLen > strlen("GET /favicon.ico")) && (memcmp(buffer, "GET /favicon.ico", strlen("GET /favicon.ico"))==0))
-	//	return 0;
-	//u_printf("buffer='%s' size=%d\r\n", buffer, strlen(buffer));
+	if (request_len < 0 || recvLen < request_len)
+		return -1;
 
 	if (recvLen > 5) {
 		struct httpd_page *p = httpd_pages;
 		char *buf, *a;
 		char *r = buffer;
-		/* big enough for a POST body (crontab, import): single http thread */
 		char *url;
-		char *sp1, *sp2;
+		char *sp1, *sp2, *body;
+		size_t target_len, url_len, route_len;
+		const char *separator;
 
 		/* basic auth */
 		if (state->cfg.httpd_settings & HTTPD_AUTH) {
@@ -319,27 +397,47 @@ static int https_recv_data(int fd, char *buffer, int len, int timeout_ms, struct
 		if (sp2 == NULL) {
 			return -1;
 		}
-		
-		if (memcmp(buffer, "POST", 4) == 0) {
-			char *dt = strstr(buffer, "\r\n\r\n");
-			if (dt != NULL) {
-				dt += 4;
-				*sp2++ = '?';
-				memmove(sp2, dt, strlen(dt) + 1);
-			} else {
-				*sp2 = '\0';
-			}
-		} else {
-			*sp2 = '\0';
-		}		
-		
+		is_post = memcmp(buffer, "POST ", 5) == 0;
+		target_len = (size_t)(sp2 - (sp1 + 1));
+		header_len = request_len;
+		if (is_post) {
+			char *header_end = strstr(buffer, "\r\n\r\n");
+			if (header_end == NULL)
+				return -1;
+			header_len = (int)(header_end - buffer) + 4;
+		}
+		*sp2 = '\0';
+		body_len = is_post ? request_len - header_len : 0;
+		body = buffer + header_len;
+
+		url_len = target_len;
+		if (body_len > 0)
+			url_len += 1 + (size_t)body_len;
+		if (url_len >= HTTPD_URL_LEN) {
+			http_send_error(fd, "414 URI Too Long", "Request target exceeds URL limit");
+			return -1;
+		}
+
 		url = hfeasy_malloc(HTTPD_URL_LEN);
 		if (url == NULL) {
 			log_printf(LOG_ERROR, "httpd", "url@https_recv_data malloc failed");
 			return -1;
 		}
-		strncpy(url, sp1+1, HTTPD_URL_LEN - 1);
-		url[HTTPD_URL_LEN - 1] = '\0';
+		memcpy(url, sp1 + 1, target_len);
+		url_len = target_len;
+		url[url_len] = '\0';
+		if (body_len > 0) {
+			separator = memchr(url, '?', url_len) == NULL ? "?" : "&";
+			url[url_len++] = separator[0];
+			if (memchr(body, '\0', (size_t)body_len) != NULL) {
+				http_send_error(fd, "400 Bad Request", "Invalid form body");
+				hfeasy_free(url);
+				return -1;
+			}
+			memcpy(url + url_len, body, (size_t)body_len);
+			url_len += (size_t)body_len;
+		}
+		url[url_len] = '\0';
 		
 		buf = hfeasy_malloc(201);
 		if (buf == NULL) {
@@ -348,14 +446,20 @@ static int https_recv_data(int fd, char *buffer, int len, int timeout_ms, struct
 			return -1;
 		}
 		
+		a = strchr(url, '?');
+		route_len = a == NULL ? strlen(url) : (size_t)(a - url);
+		if (route_len >= 201) {
+			hfeasy_free(buf);
+			hfeasy_free(url);
+			http_send_error(fd, "414 URI Too Long", "Request path exceeds routing limit");
+			return -1;
+		}
+		memcpy(buf, url, route_len);
+		buf[route_len] = '\0';
+
 		while (p->url != NULL) {
 			int s;
 			struct hfeasy_state* state = config_get_state();
-			strncpy(buf, url, 200);
-			buf[200] = '\0';
-			a = strchr(buf, '?');
-			if (a != NULL)
-				*a = '\0';
 			if (strcmp(p->url, buf) == 0) {
 				if (p->type != NULL)
 					s = sprintf(r, http_header, p->type, state->cfg.httpd_settings & HTTPD_CORS ? HTTPD_CORS_HEADER : "");
