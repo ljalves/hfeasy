@@ -553,10 +553,6 @@ static void USER_FUNC wifi_monitor_thread(void)
 
 void USER_FUNC network_init(void)
 {
-	/* wait for wifi driver init */
-	while (!hfnet_wifi_is_active())
-		msleep(100);
-
 	/* wifi connection monitor (failsafe)
 	   if device is in STA mode and can't connect to a network in 1 minute
 	   APSTA mode is enabled */
