@@ -27,15 +27,6 @@ static const char *redirect_page	=
 	"</head><body>"\
 	"</body></html>";
 
-static const char *hf_redirect_page	=
-	"<!DOCTYPE html><html><head>"\
-	"<script language=\"JavaScript\">"\
-	"document.write('<meta http-equiv=\"refresh\" content=\"0;url=' + window.location.protocol + '//' + window.location.hostname + '/%s\"/>');"\
-	"</script>"\
-	"</head><body>"\
-	"</body></html>";
-
-
 static const char *auth_page =
 	"HTTP/1.0 401 Unauthorized\r\n"\
 	"Server: HTTPD\r\n"\
@@ -571,16 +562,6 @@ void styles_cbk(char *url, char *rsp)
 	strcpy(rsp, css_page);
 }
 
-void iweb_redirect_cbk(char *url, char *rsp)
-{
-	sprintf(rsp, hf_redirect_page, "iweb.html");
-}
-
-void hf_redirect_cbk(char *url, char *rsp)
-{
-	sprintf(rsp, hf_redirect_page, "hf");
-}
-
 void USER_FUNC httpd_init(void)
 {
 	struct hfeasy_state* state = config_get_state();
@@ -590,6 +571,4 @@ void USER_FUNC httpd_init(void)
 		log_printf(LOG_ERROR, "httpd", "error starting http server thread");
 
 	httpd_add_page("/styles.css", styles_cbk, "css");
-	httpd_add_page("/iweb.html", iweb_redirect_cbk, "html");
-	httpd_add_page("/hf", hf_redirect_cbk, "html");
 }
