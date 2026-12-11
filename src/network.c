@@ -560,6 +560,10 @@ void USER_FUNC network_init(void)
 		"wifimon", WIFIMON_STACK_SIZE / 4, NULL, HFTHREAD_PRIORITIES_LOW, NULL, NULL) != HF_SUCCESS)
 		log_printf(LOG_ERROR, "wifimon", "error starting thread");
 
+	/* wait for wifi driver init */
+	while (!hfnet_wifi_is_active())
+		msleep(100);
+
 	httpd_add_page("/config_network", httpd_page_config_network, NULL);
 	httpd_add_page("/config_wifi", httpd_page_config_wifi, NULL);
 }
