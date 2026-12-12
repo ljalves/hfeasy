@@ -25,6 +25,12 @@ SOFTWARE.
 #include "hfeasy.h"
 
 
+/* The RTTTL songs and the player take about 8KB of flash. They are only useful with
+   a buzzer wired to the module.
+   No known LPB130 modules with buzzer and the code size is limited - disabed */
+#if defined(__LPXX00__)
+
+
 #define NOTE_B0  31
 #define NOTE_C1  33
 #define NOTE_CS1 35
@@ -115,11 +121,6 @@ SOFTWARE.
 #define NOTE_D8  4699
 #define NOTE_DS8 4978
 
-
-/* The RTTTL songs and the player take about 8KB of flash. They are only useful with
-   a buzzer wired to the module and the LPB130 code size is limited: disabled by default,
-   build with -DHFEASY_BUZZER_SONGS to enable them. */
-#ifdef HFEASY_BUZZER_SONGS
 int notes[] = { 0,
 262, 277, 294, 311, 330, 349, 370, 392, 415, 440, 466, 494,
 523, 554, 587, 622, 659, 698, 740, 784, 831, 880, 932, 988,
@@ -198,9 +199,6 @@ const char *songs[] = {
 	song33,
 };	
 	
-
-#define isdigit(n) (n >= '0' && n <= '9')
-
 
 struct buzzer_sound {
 	uint16_t func;
@@ -556,7 +554,7 @@ static void USER_FUNC buzzer_timer_handler(hftimer_handle_t timer)
 static void USER_FUNC buzzer_timer_handler(hftimer_handle_t timer)
 {
 }
-#endif /* HFEASY_BUZZER_SONGS */
+#endif /* __LPXX00__ */
 
 void USER_FUNC buzzer_play(uint8_t tone)
 {
@@ -566,7 +564,7 @@ void USER_FUNC buzzer_play(uint8_t tone)
 	hfgpio_pwm_disable(GPIO_BUZZER);
 	hfgpio_fset_out_low(GPIO_BUZZER);
 
-#ifdef HFEASY_BUZZER_SONGS
+#if defined(__LPXX00__)
 	buzzer_state.cnt = 0;
 	buzzer_state.tone = buzzer_tones[tone];
 
