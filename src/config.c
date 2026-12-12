@@ -751,11 +751,12 @@ void USER_FUNC log_printf(int level, const char *module, const char *fmt, ...)
 
 	if (log_buf == NULL) {
 		log_buf = hfeasy_malloc(LOG_BUF_SIZE);
-		if (log_buf == NULL)
+		if (log_buf == NULL) {
 #ifdef HFEASY_LOG_UART
 			u_printf("[ERROR:log] log_buf@log_printf malloc failed");
 #endif
 			return;
+		}
 		p = log_buf;
 	}
 	
