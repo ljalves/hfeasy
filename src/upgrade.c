@@ -156,8 +156,7 @@ int USER_FUNC fw_update_end(void)
 #ifdef HFEASY_LOG_UART
     u_printf("update OK, %u bytes\n", (unsigned)s_offset);
 #endif
-    msleep(1000);
-    hfsys_reset();
+    reboot();
     return 0;
 }
 
@@ -186,6 +185,7 @@ static const char *upgrade_upload_page =
     "<script>"
     "const f=document.getElementById('file'),b=document.getElementById('upload'),s=document.getElementById('status');"
     "const post=async x=>(await fetch('/upgrade',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:x})).text();"
+    "const redirectHome=()=>setTimeout(()=>{window.location.href='/'},30000);"
     "b.onclick=async()=>{const file=f.files[0];if(!file){s.textContent='Select a firmware file first.';return}"
     "if(!file.size){s.textContent='The selected file is empty.';return}b.disabled=true;"
     "try{let r=(await post('op=begin')).trim();if(r!=='ok')throw r;"
@@ -194,9 +194,9 @@ static const char *upgrade_upload_page =
     "r=(await post('op=write&data='+d)).trim();if(r!=='ok')throw r;"
     "s.textContent='Uploading '+Math.min(o+a.length,file.size)+' / '+file.size+' bytes';}"
     "s.textContent='Finalizing update; the device may restart now.';"
-    "try{r=(await post('op=end')).trim()}catch(e){s.textContent='Connection lost while finalizing; check the device before retrying.';return}"
-    "if(r==='ok')s.textContent='Update complete. The device is restarting.';"
-    "else if(r.startsWith('error:'))throw r;else s.textContent='Connection lost while finalizing; check the device before retrying.';"
+    "try{r=(await post('op=end')).trim()}catch(e){s.textContent='Connection lost while restarting; returning to the main page in 30 seconds.';redirectHome();return}"
+    "if(r==='ok'){s.textContent='Update complete. The device is restarting; returning to the main page in 30 seconds.';redirectHome()}"
+    "else if(r.startsWith('error:'))throw r;else{s.textContent='Connection lost while restarting; returning to the main page in 30 seconds.';redirectHome()}"
     "}catch(e){s.textContent='Upload failed or connection lost: '+e}finally{b.disabled=false}};"
     "const uf=document.getElementById('url-form'),ui=document.getElementById('url-value'),ub=document.getElementById('url-upload'),us=document.getElementById('url-status');"
 #if defined(__LPXX00__)
@@ -216,7 +216,8 @@ static const char *upgrade_upload_page =
 #else
     "try{let r=(await post('op=url&url64='+u64)).trim();if(r!=='ok')throw r;"
 #endif
-    "us.textContent='Download complete. Restarting device...';try{await post('op=reboot')}catch(e){}"
+    "us.textContent='Download complete. Restarting device; returning to the main page in 30 seconds.';redirectHome();"
+    "try{await post('op=reboot')}catch(e){}"
     "}catch(e){us.textContent='URL update failed or connection lost: '+e}finally{ub.disabled=false}};"
     "</script></body></html>";
 
@@ -386,7 +387,7 @@ static void USER_FUNC upgrade_page_cbk(char *url, char *rsp)
         }
         s_url_update_ready_to_reset = 0;
         snprintf(rsp, HTTPD_MAX_PAGE_SIZE - 200, "ok");
-        hfsys_reset();
+        reboot();
         return;
     }
     
