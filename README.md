@@ -1,6 +1,12 @@
 # hfeasy
 Firmware for devices using the HF-LPx100 or LPB130 modules.
 
+Webui HFeasy 1v2
+
+<img width="653" height="860" alt="Screenshot_20261212_031406" src="https://github.com/user-attachments/assets/46e73855-e318-4346-a241-a10cd7a03d45" />
+
+---
+
 You can contribute to this project by:
 - Developing code and submit PR's
 - Posting photos/info to support new devices
@@ -50,11 +56,6 @@ After flashing hfeasy, open web page:
 * Any LPB100/LPT100F/LPB130 device should be supported using the custom config option
 
 
-# Devices supported with manual config:
-
-* Orvibo S20 WiWo-S20-E2 (https://github.com/ljalves/hfeasy/issues/21)
-
-
 # Milight hub gateway
 
 The Milight (LimitlessLED) WiFi bridge uses an HF-LPB100 as a WiFi to serial
@@ -69,6 +70,53 @@ The module can still be used with hfeasy as a custom LPB100 device if it is
 repurposed and its GPIOs are wired to something hfeasy supports. Back up the
 original firmware first: `/iweb.html` can upload a new image but cannot download
 the existing one.
+
+## UART protocol
+
+The stock firmware keeps the HF-LPB100 in transparent transmission mode: the
+UDP payload bytes are forwarded unchanged to the UART and the bridge MCU
+answers on the same UART. Sniffing the UART therefore gives the same frames as
+capturing the UDP traffic (port 5987 on the v6/iBox2 bridge), and the protocol
+is documented by several Milight projects.
+
+Session (UDP port 5987):
+
+1. Scan: broadcast `13 00 00 00 24 03 <rand:2> 02` + 32 ASCII bytes, or
+   `13 00 00 00 0A 03 <rand:2> 11 <mac:6>`.
+2. Start session, TX 22 bytes:
+   `20 00 00 00 16 02 62 3A D5 ED A3 01 AE 08 2D 46 61 41 A7 F6 DC AF D3 E6 00 00 1E`
+   RX: `28 00 00 00 11 00 02 <mac:6> <unknown:6> <session id1> <session id2> 00`.
+
+Command frame (22 bytes):
+
+```
+80 00 00 00 11 <id1> <id2> 00 <seq> 00 <cmd:9> <zone> 00 <checksum>
+```
+
+* `seq`: sequence number, incremented for every command
+* `zone`: 0 = all, 1..4 = zone
+* `checksum`: sum of the 9 command bytes + zone + 0x00, modulo 256
+* the bridge answers `88 00 00 00 03 00 <seq> 00`
+
+Command bytes (`<cmd:9>`):
+
+```
+31 00 00 08 04 01 00 00 00   light on
+31 00 00 08 04 02 00 00 00   light off
+31 00 00 08 04 05 00 00 00   night light
+31 00 00 08 05 64 00 00 00   white light
+31 00 00 08 01 RR RR RR RR   colour (RR = colour value, e.g. FF red, 7A green)
+31 00 00 08 02 SS 00 00 00   saturation (0x00..0x64)
+31 00 00 08 03 BN 00 00 00   brightness (0x00..0x64)
+31 00 00 08 05 CT 00 00 00   colour temperature (0x00..0x64)
+31 00 00 08 06 MO 00 00 00   mode (0x01..0x09)
+31 00 00 08 04 04 00 00 00   mode speed -
+31 00 00 08 04 03 00 00 00   mode speed +
+```
+
+Adding support to hfeasy means implementing UART TX (and RX for the session)
+towards the bridge MCU. The UART settings can be queried from the original
+firmware with `AT+UART` or measured while sniffing.
 
 # Building
 
@@ -179,8 +227,7 @@ read back the current image either. Keep the original release binary if you
 need an exact copy.
 
 # TODO
-* Add dayly/weekly timers (configurable by webpage)
-* ... and suggestions are welcome (open an issue)
+* ... suggestions are welcome (open an issue)
 
 ## Default module web pages
 
