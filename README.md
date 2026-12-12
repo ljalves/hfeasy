@@ -73,6 +73,18 @@ Output in `build/lpb130/`:
 * `HFEASY.bin`: serial upload image
 * `HFEASY_UPGRADE.bin` (or the `--name` file): image to upload through the web interface
 
+# Updating firmware
+Use the web upgrade file through the web interface (main page, *Upgrade firmware*,
+or the module `iweb.html` page on old firmware):
+* LPB130: `LPB130_UPGRADE.bin` (HFEASY_UPGRADE.bin)
+* LPXX00: `LPXX00_UPGRADE.bin`
+
+Do not upload the UART/serial file (`*_UART_*.bin`, `*_SERIAL_*.bin`, `HFEASY.bin`)
+through the web page: that file is only for the serial bootloader (UART0, xmodem).
+Uploading it through the web page cannot work (the web flasher needs the
+`*_UPGRADE.bin` header); current firmware rejects it with an error before erasing
+anything instead of reporting a false success and booting the old version again.
+
 Intermediate build artifacts are stored in `build/obj_${BOARD}/`.
 
 
