@@ -1,5 +1,20 @@
 # Release notes
 
+## Unreleased
+
+### Fixes
+- Web firmware upload no longer reports a false success for the wrong file.
+  Uploading a UART/serial image (`*_UART_*.bin` / `*_SERIAL_*.bin`) through
+  `/upgrade` used to be written and completed, then rejected by the bootloader
+  at reboot, so the device came back with the old firmware (issue #46:
+  "Can't upgrade to v 1.1", still version 1.0 after a "successful" upload).
+  The device now validates the web upgrade header (`HF-LPBX300 Image` on
+  LPB130, the 40 byte header on LPXX00) and the file size against that header
+  before erasing/writing and before rebooting, and returns a clear error
+  telling the user to upload the `*_UPGRADE.bin` web image. The upgrade page
+  also warns on UART/SERIAL filenames and on files larger than the LPB130
+  372 KB upgrade area.
+
 ## v1.2
 
 ### Fixes
