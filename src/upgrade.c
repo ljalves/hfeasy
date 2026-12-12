@@ -220,15 +220,17 @@ static const char *upgrade_upload_page =
     "}catch(e){us.textContent='URL update failed or connection lost: '+e}finally{ub.disabled=false}};"
     "</script></body></html>";
 
-static int fw_update_decode(const char *src, uint8_t *dst, uint32_t capacity, uint32_t *length)
+static int fw_update_decode(char *buffer, uint32_t capacity, uint32_t *length)
 {
     uint32_t accumulator = 0;
     uint32_t written = 0;
+    size_t read_pos;
+    size_t src_len = strlen(buffer);
     int bits = 0;
     int value;
 
-    while (*src != '\0') {
-        unsigned char c = (unsigned char)*src++;
+    for (read_pos = 0; read_pos < src_len; read_pos++) {
+        unsigned char c = (unsigned char)buffer[read_pos];
 
         if (c >= 'A' && c <= 'Z')
             value = c - 'A';
@@ -249,7 +251,7 @@ static int fw_update_decode(const char *src, uint8_t *dst, uint32_t capacity, ui
             bits -= 8;
             if (written >= capacity)
                 return -1;
-            dst[written++] = (uint8_t)(accumulator >> bits);
+            buffer[written++] = (char)(accumulator >> bits);
             accumulator &= (1u << bits) - 1u;
         }
     }
@@ -303,10 +305,9 @@ static void USER_FUNC upgrade_page_cbk(char *url, char *rsp)
 {
     char op[20];
     char *encoded = NULL;
-    uint8_t *data = NULL;
     uint32_t len;
-    static char ota_arg[HTTPD_URL_LEN];
-    static char ota_url[256];
+    char *ota_arg;
+    char *ota_url;
     uint32_t ota_url_len;
     const char *expect_md5 = NULL;
 #if defined(__LPXX00__)
@@ -321,23 +322,33 @@ static void USER_FUNC upgrade_page_cbk(char *url, char *rsp)
     }
 
     if (strcmp(op, "url") == 0) {
+
         if (s_started || s_url_update_ready_to_reset) {
             snprintf(rsp, HTTPD_MAX_PAGE_SIZE - 200, "error: another update is in progress");
             return;
         }
 
-        if (httpd_arg_find(url, "url64", ota_arg) != 1 ||
-            fw_update_decode(ota_arg, (uint8_t *)ota_url, sizeof(ota_url) - 1,
-                             &ota_url_len) != 0 ||
-            ota_url_len == 0 ||
-            memchr(ota_url, '\0', ota_url_len) != NULL) {
-            snprintf(rsp, HTTPD_MAX_PAGE_SIZE - 200, "error: invalid firmware URL");
+        ota_arg = hfeasy_malloc(HTTPD_URL_LEN + 256);
+        ota_url = ota_arg + HTTPD_URL_LEN;
+        if (ota_arg == NULL) {
+            snprintf(rsp, HTTPD_MAX_PAGE_SIZE - 200, "error: unable to allocate URL buffer");
             return;
         }
+
+        if (httpd_arg_find(url, "url64", ota_arg) != 1 ||
+            fw_update_decode(ota_arg, 256 - 1, &ota_url_len) != 0 ||
+            ota_url_len == 0 ||
+            memchr(ota_arg, '\0', ota_url_len) != NULL) {
+            snprintf(rsp, HTTPD_MAX_PAGE_SIZE - 200, "error: invalid firmware URL");
+            hfeasy_free(ota_arg);
+            return;
+        }
+        memcpy(ota_url, ota_arg, ota_url_len);
         ota_url[ota_url_len] = '\0';
         if (!upgrade_valid_http_url(ota_url)) {
             snprintf(rsp, HTTPD_MAX_PAGE_SIZE - 200,
                      "error: enter a valid plain HTTP URL (HTTPS is unsupported)");
+            hfeasy_free(ota_arg);
             return;
         }
 
@@ -346,6 +357,7 @@ static void USER_FUNC upgrade_page_cbk(char *url, char *rsp)
             if (!upgrade_valid_md5(ota_arg)) {
                 snprintf(rsp, HTTPD_MAX_PAGE_SIZE - 200,
                          "error: MD5 must contain exactly 32 hexadecimal characters");
+                hfeasy_free(ota_arg);
                 return;
             }
             for (i = 0; i < 32; i++)
@@ -357,11 +369,13 @@ static void USER_FUNC upgrade_page_cbk(char *url, char *rsp)
 
         if (ota_http_update(ota_url, FW_UPG_TYPE, expect_md5) != HF_SUCCESS) {
             snprintf(rsp, HTTPD_MAX_PAGE_SIZE - 200, "error: HTTP firmware update failed");
+            hfeasy_free(ota_arg);
             return;
         }
 
         s_url_update_ready_to_reset = 1;
         snprintf(rsp, HTTPD_MAX_PAGE_SIZE - 200, "ok");
+        hfeasy_free(ota_arg);
         return;
     }
 
@@ -385,10 +399,9 @@ static void USER_FUNC upgrade_page_cbk(char *url, char *rsp)
 
     if (strcmp(op, "write") == 0) {
 
-        data = hfeasy_malloc(HTTPD_URL_LEN);
         encoded = hfeasy_malloc(HTTPD_URL_LEN);
-        if (encoded == NULL || data == NULL) {
-            log_printf(LOG_ERROR, "upgrade", "encoded,data@upgrade_page_cbk malloc fail");
+        if (encoded == NULL) {
+            log_printf(LOG_ERROR, "upgrade", "encoded@upgrade_page_cbk malloc fail (free=%u)", hfsys_get_memory());
             goto err;
         }
 
@@ -398,17 +411,16 @@ static void USER_FUNC upgrade_page_cbk(char *url, char *rsp)
             snprintf(rsp, HTTPD_MAX_PAGE_SIZE - 200, "error: firmware data field missing");
             goto err;
         }
-        if (fw_update_decode(encoded, data, HTTPD_URL_LEN, &len) != 0) {
+        if (fw_update_decode(encoded, HTTPD_URL_LEN, &len) != 0) {
             log_printf(LOG_ERROR, "upgrade", "invalid firmware encoding (%u chars)",
                        (unsigned)strlen(encoded));
             snprintf(rsp, HTTPD_MAX_PAGE_SIZE - 200, "error: invalid firmware encoding (%u chars)",
                      (unsigned)strlen(encoded));
             goto err;
         }
-        hfeasy_free(encoded);
         snprintf(rsp, HTTPD_MAX_PAGE_SIZE - 200, "%s",
-                 fw_update_write(data, len) == 0 ? "ok" : "error: unable to write firmware chunk");
-        hfeasy_free(data);
+                 fw_update_write((uint8_t *)encoded, len) == 0 ? "ok" : "error: unable to write firmware chunk");
+        hfeasy_free(encoded);
         return;
     }
 
@@ -422,8 +434,6 @@ static void USER_FUNC upgrade_page_cbk(char *url, char *rsp)
     return;
 
 err:
-    if (data != NULL)
-        hfeasy_free(data);
     if (encoded != NULL)
         hfeasy_free(encoded);
     return;
