@@ -31,6 +31,16 @@ After flashing hfeasy, open web page:
   * The device will reset config options and change to AP mode so that you can re-configure it.
     * Module: Toggle the switch 6 or more times within 3 sec
     * Plug: Press and hold the switch for more than 3 sec
+  * After the reset the device starts an open access point named `HFeasy` (no password).
+    * Connect the computer or phone to the `HFeasy` WiFi network.
+    * The device AP address is `10.10.100.254`. Its DHCP server leases addresses from `10.10.100.150` to `10.10.100.200` to connected clients.
+    * Open `http://10.10.100.254/` (or the leased address, for example `http://10.10.100.151/`) in a web browser.
+  * Reconfigure the device in the web pages, then click *Save changes to flash and restart*:
+    * `/config_wifi` sets the WiFi mode, client SSID/password and AP SSID/password.
+    * `/config_network` sets the IP, DHCP and DNS settings.
+    * `/config`, `/config_gpio` and `/config_mqtt` set the remaining HFeasy options.
+    * `/iweb.html` is the module built-in page to set the WiFi parameters and flash firmware. The default login is `admin` / `admin` (`admin` / `Lumlink@100` if the official firmware was installed).
+  * After saving, the device restarts with the new configuration. The `HFeasy` network is no longer available unless AP mode is configured.
 
 # Known supported devices
 * Wifi Plug ([Ankuoo REC](http://www.lumitek.cn/en/productsd.php?pid=1095), [Ankuoo NEO](https://www.ankuoo.com/products/?sort=1))
