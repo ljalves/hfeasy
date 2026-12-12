@@ -14,21 +14,23 @@
 #else
 /* LPB130 web file: 256 byte header ("HF-LPBX300 Image", compressed
  * length at +16, compression flag at +24, image length at +28),
- * then the LZMA-compressed image. The lengths are the same limits
- * checked by boards/lpb130/tools/build.sh. */
+ * then the LZMA-compressed image. */
 #define FW_HDR_LEN            256u
-#define FW_MAX_CODE_LEN       (588u * 1024u)
-#define FW_MAX_FILE_LEN       (372u * 1024u)
 #endif
+
+/* check that we are guaranteed to receive the header in the first
+   chunck of bytes (plus some headroom for uri) */
+#if (HTTPD_URL_LEN < (FW_HDR_LEN + 256))
+#error "HTTPD_URL_LEN too small, needs to be at least FW_HDR_LEN+256"
+#endif
+
 
 static int      s_started;
 static uint32_t s_offset;
 static int      s_url_update_ready_to_reset;
 static uint32_t s_expect_total;
 static const char *s_fw_reject_reason;
-static uint8_t  s_hdr[FW_HDR_LEN];
-static uint32_t s_hdr_have;
-static int      s_flash_started;
+static int      s_hdr_checked;
 
 static uint32_t fw_u32le(const uint8_t *p)
 {
@@ -70,8 +72,8 @@ static int fw_header_check(const uint8_t *hdr)
     compressed_len = fw_u32le(hdr + 16);
     image_len = fw_u32le(hdr + 28);
     if (hdr[24] != 1 || compressed_len == 0 || image_len == 0 ||
-        image_len > FW_MAX_CODE_LEN ||
-        compressed_len + FW_HDR_LEN > FW_MAX_FILE_LEN) {
+        image_len > MAX_SOFTWARE_CODE_SIZE ||
+        compressed_len + FW_HDR_LEN > MAX_UPGRADE_FILE_SIZE) {
         s_fw_reject_reason = "not a valid LPB130 web upgrade file (bad header or size); upload LPB130_UPGRADE.bin, not the UART/serial image";
         return -1;
     }
@@ -249,32 +251,31 @@ int USER_FUNC ota_http_update(char *url, HFUPDATE_TYPE_E type,
 int USER_FUNC fw_update_begin(void)
 {
     s_started        = 1;
-    s_flash_started  = 0;
-    s_hdr_have       = 0;
+    s_hdr_checked    = 0;
     s_offset         = 0;
     s_expect_total   = 0;
     s_fw_reject_reason = NULL;
     return 0;
 }
 
-/* Call for every received chunk, in order. */
-int USER_FUNC fw_update_write(const uint8_t *data, uint32_t len)
+/* Call for every received chunk, in order.
+   Minimum received chuck is controlled by HTTPD_URL_LEN
+   This guarantees that we'll always receive the header in the
+   first chuck making the code simpler.
+   A compiler pre-processor was also added as safeguard */
+int USER_FUNC fw_update_write(const uint8_t *data, int len)
 {
     int ret;
-    uint32_t take;
 
     if (!s_started || len == 0)
         return -1;
 
-    if (!s_flash_started) {
-        take = FW_HDR_LEN - s_hdr_have;
-        if (take > len)
-            take = len;
-        memcpy(s_hdr + s_hdr_have, data, take);
-        s_hdr_have += take;
-        if (s_hdr_have < FW_HDR_LEN)
-            return 0;
-        if (fw_header_check(s_hdr) != 0) {
+    if (!s_hdr_checked) {
+        if (len < FW_HDR_LEN) {
+            s_fw_reject_reason = "error receiving first data chunch";
+            return -1;
+        }
+        if (fw_header_check(data) != 0) {
             log_printf(LOG_ERROR, "upgrade", "%s", s_fw_reject_reason);
             s_started = 0;
             return -1;
@@ -283,34 +284,28 @@ int USER_FUNC fw_update_write(const uint8_t *data, uint32_t len)
 #ifdef HFEASY_LOG_UART
             u_printf("hfupdate_start failed\n");
 #endif
+            s_fw_reject_reason = "failed to start flashing process";
             s_started = 0;
             return -1;
         }
-        s_flash_started = 1;
-        ret = hfupdate_write_file(FW_UPG_TYPE, 0, (void *)s_hdr, FW_HDR_LEN);
-        if (ret != (int)FW_HDR_LEN) {
-            s_started = 0;
-            return -1;
-        }
-        s_offset = FW_HDR_LEN;
-        data += take;
-        len  -= take;
-        if (len == 0)
-            return 0;
+        s_hdr_checked = 1;
     }
 
     if (fw_write_exceeds(s_offset, len)) {
         log_printf(LOG_ERROR, "upgrade", "%s", s_fw_reject_reason);
         s_started = 0;
+        s_hdr_checked = 0;
         return -1;
     }
 
     ret = hfupdate_write_file(FW_UPG_TYPE, s_offset, (void *)data, len);
-    if (ret != (int)len) {
+    if (ret != len) {
 #ifdef HFEASY_LOG_UART
         u_printf("write failed at offset %u\n", (unsigned)s_offset);
 #endif
+        s_fw_reject_reason = "failed to write flash";
         s_started = 0;
+        s_hdr_checked = 0;
         return -1;
     }
 
@@ -326,12 +321,13 @@ int USER_FUNC fw_update_end(void)
 
     s_started = 0;
 
-    if (!s_flash_started || s_offset == 0) {
+    if (!s_hdr_checked || s_offset == 0) {
         if (!s_fw_reject_reason)
             s_fw_reject_reason = "not a web upgrade file (bad header); upload the *_UPGRADE.bin web image, not the UART/serial image";
         log_printf(LOG_ERROR, "upgrade", "%s", s_fw_reject_reason);
         return -1;
     }
+    s_hdr_checked = 0;
 
     if (fw_total_check(s_offset) != 0) {
         log_printf(LOG_ERROR, "upgrade", "%s (%u bytes)", s_fw_reject_reason,
@@ -357,12 +353,9 @@ static const char *upgrade_upload_page =
     "<!DOCTYPE html><html><head><title>Firmware upgrade</title>"
     "<link rel=\"stylesheet\" href=\"/styles.css\"></head><body>"
     "<h1>Firmware upgrade</h1><hr><a href=\"/\">Go back</a><br><br>"
-    "<p>Select the device's <code>*_UPGRADE.bin</code> firmware file "
-    "(for example <code>LPB130_UPGRADE.bin</code> or <code>LPXX00_UPGRADE.bin</code>). "
-    "Do not upload the UART/serial file "
-    "(<code>*_UART_*.bin</code> or <code>*_SERIAL_*.bin</code>): that file is for the "
-    "serial bootloader only, the device will reject it here. "
-    "Do not disconnect power while the update is in progress.</p>"
+    "<p>Select the <code>*_UPGRADE.bin</code> web image. Do not use "
+    "<code>*_UART_*.bin</code> or <code>*_SERIAL_*.bin</code>; those are for "
+    "the serial bootloader. Keep power connected during update.</p>"
     "<input id=\"file\" type=\"file\" accept=\".bin\"> "
     "<button id=\"upload\">Upload firmware</button> <span id=\"status\"></span>"
     "<h2>Update from URL</h2>"
@@ -386,7 +379,7 @@ static const char *upgrade_upload_page =
     "b.onclick=async()=>{const file=f.files[0];if(!file){s.textContent='Select a firmware file first.';return}"
     "if(!file.size){s.textContent='The selected file is empty.';return}"
     "const nm=(file.name||'').toUpperCase();"
-    "if(nm.includes('UART')||nm.includes('SERIAL')){s.textContent='That is a UART/serial image, for the serial bootloader only. Select the web upgrade file instead (LPB130_UPGRADE.bin or LPXX00_UPGRADE.bin).';return}"
+    "if(nm.includes('UART')||nm.includes('SERIAL')){s.textContent='Select the *_UPGRADE.bin web image; UART/serial images cannot be used here.';return}"
 #if !defined(__LPXX00__)
     "if(file.size>372*1024){s.textContent='File is larger than the 372K upgrade area. Select the compressed web upgrade file (LPB130_UPGRADE.bin), not the UART/serial image.';return}"
 #endif
@@ -397,9 +390,9 @@ static const char *upgrade_upload_page =
     "r=(await post('op=write&data='+d)).trim();if(r!=='ok')throw r;"
     "s.textContent='Uploading '+Math.min(o+a.length,file.size)+' / '+file.size+' bytes';}"
     "s.textContent='Finalizing update; the device may restart now.';"
-    "try{r=(await post('op=end')).trim()}catch(e){s.textContent='Connection lost while restarting; returning to the main page in 30 seconds.';redirectHome();return}"
-    "if(r==='ok'){s.textContent='Update complete. The device is restarting; returning to the main page in 30 seconds.';redirectHome()}"
-    "else if(r.startsWith('error:'))throw r;else{s.textContent='Connection lost while restarting; returning to the main page in 30 seconds.';redirectHome()}"
+    "try{r=(await post('op=end')).trim()}catch(e){s.textContent='Device restarting; returning home in 30 seconds.';redirectHome();return}"
+    "if(r==='ok'){s.textContent='Update complete; returning home in 30 seconds.';redirectHome()}"
+    "else if(r.startsWith('error:'))throw r;else{s.textContent='Device restarting; returning home in 30 seconds.';redirectHome()}"
     "}catch(e){s.textContent='Upload failed or connection lost: '+e}finally{b.disabled=false}};"
     "const uf=document.getElementById('url-form'),ui=document.getElementById('url-value'),ub=document.getElementById('url-upload'),us=document.getElementById('url-status');"
 #if defined(__LPXX00__)
@@ -419,7 +412,7 @@ static const char *upgrade_upload_page =
 #else
     "try{let r=(await post('op=url&url64='+u64)).trim();if(r!=='ok')throw r;"
 #endif
-    "us.textContent='Download complete. Restarting device; returning to the main page in 30 seconds.';redirectHome();"
+    "us.textContent='Update complete; returning home in 30 seconds.';redirectHome();"
     "try{await post('op=reboot')}catch(e){}"
     "}catch(e){us.textContent='URL update failed or connection lost: '+e}finally{ub.disabled=false}};"
     "</script></body></html>";
@@ -572,7 +565,7 @@ static void USER_FUNC upgrade_page_cbk(char *url, char *rsp)
 #endif
 
         if (ota_http_update(ota_url, FW_UPG_TYPE, expect_md5) != HF_SUCCESS) {
-            snprintf(rsp, HTTPD_MAX_PAGE_SIZE - 200, "error: HTTP firmware update failed");
+            snprintf(rsp, HTTPD_MAX_PAGE_SIZE - 200, s_fw_reject_reason ? s_fw_reject_reason : "error: HTTP firmware update failed");
             hfeasy_free(ota_arg);
             return;
         }
