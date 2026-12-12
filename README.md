@@ -143,6 +143,26 @@ The access to there webpages is password protected.
 The user/pass defaults to admin/admin.
 If you upgrade to the latest official firmware, the user/pass is changed to admin/Lumlink@100
 
+# Serial (UART) flashing
+
+Some stock firmwares, for example on G-Homa EMW302WF-CTL units, do not expose a
+working web server. These devices can be recovered over the UART of the Wi-Fi
+module. The UART is on the Wi-Fi module itself, not on the larger carrier
+board. The module is the processor, there is no separate microcontroller to
+flash.
+
+* HF-LPB100: UART0 TX pin 39, RX pin 41, GND pins 1, 17, 32, 48,
+  +3.3V pins 9, 31, 34, nReload pin 45. The hfeasy `g-homa` preset uses this
+  module.
+* HF-LPT100F: UART0 TX pin 6, RX pin 5, GND pin 1, +3.3V pin 2, nReload pin 3.
+* HF-LPB130: UART1 TX pin 21, RX pin 19, GND pins 1, 17, 18, 34,
+  +3.3V pins 9, 20, nReload pin 31.
+
+Use a 3.3 V USB-to-TTL adapter at 115200 8N1, hold nReload low at power-up and
+send `HFEASY.bin` with XMODEM. Never connect the device to mains while
+flashing. See [SERIAL_FLASHING.md](SERIAL_FLASHING.md) for the full procedure,
+the bootloader menu, the G-Homa pin configuration and troubleshooting.
+
 # TODO
 * ... suggestions are welcome (open an issue)
 
