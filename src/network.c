@@ -479,10 +479,9 @@ static void USER_FUNC httpd_page_config_network(char *url, char *rsp)
 	hfeasy_free(tmp);
 }
 
-//static void USER_FUNC wifi_monitor_thread(hftimer_handle_t timer)
-static void USER_FUNC wifi_monitor_thread(void)
+static void USER_FUNC wifi_monitor_tmr(hftimer_handle_t timer)
 {
-	char *ans = NULL;
+	char *ans;
 	char *cmd;
 	char *words[5] = {NULL};
 	ip_addr_t station_ip;
@@ -490,75 +489,72 @@ static void USER_FUNC wifi_monitor_thread(void)
 	int station_connected = 0;
 	int station_has_ip = 0;
 
-	while (1) {
-		STACK_MONITOR("wifimon", WIFIMON_STACK_SIZE);
-		if (ans != NULL)
-			hfeasy_free(ans);
-		sleep(60);
-		ans = hfeasy_malloc(150 + 32);
-		cmd = ans + 150;
-		if (read_wifi_at_command("AT+WMODE", "AT+WMODE\r\n", ans, 150,
-				words, 5, 2) != 0 || words[1] == NULL) {
-			log_printf(LOG_ERROR, "wifimon", "Wi-Fi monitor could not read mode");
-			continue;
-		}
-		if (strcmp(words[1], "AP") == 0)
-			mode = 0;
-		else if (strcmp(words[1], "STA") == 0)
-			mode = 1;
-		else if (strcmp(words[1], "APSTA") == 0)
-			mode = 2;
-		else {
-			log_printf(LOG_ERROR, "wifimon", "Wi-Fi monitor got unknown mode");
-			continue;
-		}
-		if (mode != 0) {
-			if (read_wifi_at_command("AT+WSLK", "AT+WSLK\r\n", ans, 150,
-					words, 5, 2) != 0 || words[1] == NULL) {
-				log_printf(LOG_ERROR, "wifimon", "Wi-Fi monitor could not read station link status");
-				continue;
-			}
-			log_printf(LOG_DEBUG, "wifimon", "wslk=%s", words[1]);
-
-			station_connected = strcmp(words[1], "Disconnected") != 0;
-			if (station_connected) {
-				if (read_wifi_at_command("AT+WANN", "AT+WANN\r\n", ans, 150,
-						words, 5, 3) != 0 || words[2] == NULL) {
-					log_printf(LOG_ERROR, "wifimon", "Wi-Fi monitor could not read station IP");
-				continue;
-				}
-				station_has_ip = inet_aton(words[2], &station_ip) != 0 &&
-					!ip_addr_isany(&station_ip);
-			}
-		}
-		if (station_connected && station_has_ip)
-			continue;
-		if (mode == 2) {
-			log_printf(LOG_WARN, "wifimon",
-					"station is disconnected or has no IP; AP+STA is already enabled");
-			continue;
-		}
-		log_printf(LOG_DEBUG, "wifimon", "failsafe: enabling APSTA mode");
-		strcpy(cmd, "AT+WMODE=APSTA\r\n");
-		if (send_wifi_at_command("AT+WMODE", cmd, ans, 150) != 0) {
-			log_printf(LOG_ERROR, "wifimon", "Wi-Fi monitor failed to enable AP+STA mode");
-			continue;
-		}
-		log_printf(LOG_WARN, "wifimon",
-				"station is disconnected or has no IP; enabling AP+STA and restarting in 1 second");
-		msleep(1000);
-		hfsys_reset();
+	ans = hfeasy_malloc(150 + 32);
+	cmd = ans + 150;
+	if (read_wifi_at_command("AT+WMODE", "AT+WMODE\r\n", ans, 150,
+			words, 5, 2) != 0 || words[1] == NULL) {
+		log_printf(LOG_ERROR, "wifimon", "Wi-Fi monitor could not read mode");
+		goto out;
 	}
+	if (strcmp(words[1], "AP") == 0)
+		mode = 0;
+	else if (strcmp(words[1], "STA") == 0)
+		mode = 1;
+	else if (strcmp(words[1], "APSTA") == 0)
+		mode = 2;
+	else {
+		log_printf(LOG_ERROR, "wifimon", "unknown mode");
+		goto out;
+	}
+	if (mode != 0) {
+		if (read_wifi_at_command("AT+WSLK", "AT+WSLK\r\n", ans, 150,
+				words, 5, 2) != 0 || words[1] == NULL) {
+			log_printf(LOG_ERROR, "wifimon", "could not read station link status");
+			goto out;
+		}
+		log_printf(LOG_DEBUG, "wifimon", "wslk=%s", words[1]);
+
+		station_connected = strcmp(words[1], "Disconnected") != 0;
+		if (station_connected) {
+			if (read_wifi_at_command("AT+WANN", "AT+WANN\r\n", ans, 150,
+					words, 5, 3) != 0 || words[2] == NULL) {
+				log_printf(LOG_ERROR, "wifimon", "could not read station IP");
+				goto out;
+			}
+			station_has_ip = inet_aton(words[2], &station_ip) != 0 &&
+				!ip_addr_isany(&station_ip);
+		}
+	}
+	if (station_connected && station_has_ip) {
+		log_printf(LOG_INFO, "wifimon", "STA connected to wifi, Wi-Fi monitor stopping");
+		hftimer_stop(timer);
+		goto out;
+	}
+	if (mode == 2) {
+		log_printf(LOG_WARN, "wifimon",
+				"station is disconnected or has no IP; AP+STA is already enabled");
+		goto out;
+	}
+	log_printf(LOG_DEBUG, "wifimon", "failsafe: enabling APSTA mode");
+	strcpy(cmd, "AT+WMODE=APSTA\r\n");
+	if (send_wifi_at_command("AT+WMODE", cmd, ans, 150) != 0) {
+		log_printf(LOG_ERROR, "wifimon", "failed to enable AP+STA mode");
+		goto out;
+	}
+	log_printf(LOG_WARN, "wifimon",
+			"station is disconnected or has no IP; enabling AP+STA and restarting in 1 second");
+	reboot();
+out:
+	hfeasy_free(ans);
 }
 
 void USER_FUNC network_init(void)
 {
 	/* wifi connection monitor (failsafe)
-	   if device is in STA mode and can't connect to a network in 1 minute
-	   APSTA mode is enabled */
-	if(hfthread_create((PHFTHREAD_START_ROUTINE) wifi_monitor_thread,
-		"wifimon", WIFIMON_STACK_SIZE / 4, NULL, HFTHREAD_PRIORITIES_LOW, NULL, NULL) != HF_SUCCESS)
-		log_printf(LOG_ERROR, "wifimon", "error starting thread");
+	   after startup if the device is in STA mode and can't connect to
+	   a network within 1 minute APSTA mode is enabled */
+	hftimer_start(hfeasy_timer_create("wifimon", 60000, false, HFTIMER_ID_WIFIMON, wifi_monitor_tmr, 0));
+
 
 	/* wait for wifi driver init */
 	while (!hfnet_wifi_is_active())
