@@ -74,8 +74,6 @@ static void b64dec(char *src, char *dst)
 
 static int httpd_check_auth(char *buf, struct sockaddr_in *client)
 {
-	struct hfeasy_state* state = config_get_state();
-
 	char *ans;
 	char *words[5] = {NULL};
 
@@ -541,8 +539,6 @@ void styles_cbk(char *url, char *rsp)
 
 void USER_FUNC httpd_init(void)
 {
-	struct hfeasy_state* state = config_get_state();
-
 	if(hfthread_create((PHFTHREAD_START_ROUTINE) hfeasy_httpd,
 		"hfhttp_server", HTTPD_STACK_SIZE / 4, NULL, HFTHREAD_PRIORITIES_MID, NULL, NULL) != HF_SUCCESS)
 		log_printf(LOG_ERROR, "httpd", "error starting http server thread");

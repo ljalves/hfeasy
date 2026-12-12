@@ -473,10 +473,13 @@ static void USER_FUNC mqttcli_thread(void* client)
 			case MQTTCLI_STATE_DISCONNECT:
 				mqtt_disconnect(&mqttcli);
 				close(c->socketfd);
+				/* fall through */
 			case MQTTCLI_STATE_FREERX:
 				hfeasy_free(rxbuf);
+				/* fall through */
 			case MQTTCLI_STATE_FREETX:
 				hfeasy_free(txbuf);
+				/* fall through */
 			case MQTTCLI_STATE_RESET:
 				state->mqtt_ready = 0;
 				STATE = 0;

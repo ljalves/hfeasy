@@ -402,7 +402,7 @@ static void USER_FUNC recovery_timer_handler(hftimer_handle_t timer)
 
 static int prev_sw_state;
 
-volatile static int irq_flag = 0;
+static volatile int irq_flag = 0;
 
 static void USER_FUNC debounce_timer_handler(hftimer_handle_t timer)
 {

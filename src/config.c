@@ -777,7 +777,7 @@ void USER_FUNC log_printf(int level, const char *module, const char *fmt, ...)
 	snprintf(lnr, 10-1, "%d: ", line++);
 	if (ret > 0) {
 		
-		while ((p - log_buf) > (LOG_BUF_SIZE - (strlen(buf) + strlen(nl) + strlen(lnr) + 1))) {
+		while ((size_t)(p - log_buf) > (LOG_BUF_SIZE - (strlen(buf) + strlen(nl) + strlen(lnr) + 1))) {
 			f = strstr(log_buf, nl);
 			f += 4;
 			p = log_buf;
