@@ -45,7 +45,7 @@ After flashing hfeasy, open web page:
     * `/config_wifi` sets the WiFi mode, client SSID/password and AP SSID/password.
     * `/config_network` sets the IP, DHCP and DNS settings.
     * `/config`, `/config_gpio` and `/config_mqtt` set the remaining HFeasy options.
-    * `/iweb.html` is the module built-in page to set the WiFi parameters and flash firmware. The default login is `admin` / `admin` (`admin` / `Lumlink@100` if the official firmware was installed).
+    * `/iweb.html` is the module built-in page; it is only needed to flash firmware or restore the module web pages (see "Default module web pages"). With the HFeasy 1v2 web UI, WiFi parameters are configured on `/config_wifi`.
   * After saving, the device restarts with the new configuration. The `HFeasy` network is no longer available unless AP mode is configured.
 
 # Known supported devices
