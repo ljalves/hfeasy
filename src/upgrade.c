@@ -54,7 +54,7 @@ static int fw_header_check(const uint8_t *hdr)
         }
     }
     image_len = fw_u32le(hdr + 32);
-    if (image_len == 0 || image_len > (0x800000u - 255u * 1024u)) {
+    if (image_len == 0 || image_len > MAX_SOFTWARE_CODE_SIZE) {
         s_fw_reject_reason = "not a web upgrade file (bad image length); upload the *_UPGRADE.bin web image, not the UART/serial image";
         return -1;
     }
