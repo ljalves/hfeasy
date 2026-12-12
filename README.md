@@ -58,26 +58,79 @@ After flashing hfeasy, open web page:
 
 # Building
 
-Select the board for a Makefile build:
+There is one build per module family, selected with `BOARD`:
+
+* `BOARD=lpb130`: HF-LPB130 modules
+* `BOARD=lpxx00`: HF-LPB100 and LPT100F modules (the LPB100/LPXX00 family)
+
+Plain `make` only builds `lpb130`, because the top-level Makefile defaults
+to `BOARD=lpb130`. To build for an HF-LPB100, select the board explicitly:
 
 ```
-BOARD=lpb130 make
-BOARD=lpxx00 make
-BOARD=lpxx00 make clean
+BOARD=lpxx00 make            # HF-LPB100 / LPT100F
+BOARD=lpb130 make            # HF-LPB130 (same as plain make)
+BOARD=lpxx00 make clean      # remove that board's build output
+make help                    # list these commands
 ```
 
-The LPXX00 Makefile uses Keil MDK ARMCC through Wine. Override `WINE` or
-`KEIL_ARMCC_BIN` if needed.
-
-Output in `build/lpb130/`:
+Output per board, in `build/<board>/` (`build/lpb130/` or `build/lpxx00/`):
 * `HFEASY.bin`: serial upload image
 * `HFEASY_UPGRADE.bin` (or the `--name` file): image to upload through the web interface
 
-Intermediate build artifacts are stored in `build/obj_${BOARD}/`.
+Intermediate build artifacts are stored in `build/obj_<board>/`
+(`build/obj_lpb130/` or `build/obj_lpxx00/`).
+
+## Building for HF-LPB130 (BOARD=lpb130)
+
+Prerequisites:
+
+* `make`
+* gcc-arm-none-eabi 7-2018-q2-update. The Makefile looks for it in
+  `/opt/gcc-arm-none-eabi-7-2018-q2-update` by default; point
+  `CROSS_COMPILE` at another installation if needed:
+
+```
+BOARD=lpb130 make CROSS_COMPILE=/path/to/gcc-arm-none-eabi-7-2018-q2-update/bin/arm-none-eabi-
+```
+
+* A 32-bit loader/libc to run `boards/common/tools/gen_upgrade_bin` and
+  `boards/lpb130/tools/imgpkt` (both 32-bit Linux binaries). The auto-build
+  below installs one in user space with `--setup`.
+
+See also the auto-build for `lpb130` further down, which downloads the
+toolchain above automatically.
+
+## Building for HF-LPB100 (BOARD=lpxx00)
+
+An HF-LPB100 is built with `BOARD=lpxx00`, not with plain `make`:
+
+```
+BOARD=lpxx00 make
+```
+
+Prerequisites (from `boards/lpxx00/Makefile`):
+
+* `make` and Wine (`WINE` overrides the Wine executable)
+* Keil MDK ARMCC (`ArmCC.exe`, `ArmLink.exe`, `fromelf.exe`) installed
+  under Wine, in `C:/Keil_v5/ARM/ARMCC/Bin` by default; override with
+  `KEIL_ARMCC_BIN` if needed
+* The ARM CMSIS Pack 5.4.0 (`ARM.CMSIS.5.4.0`) headers at
+  `C:\Keil_v5\ARM\PACK\ARM\CMSIS\5.4.0\CMSIS\Core\Include` and
+  `C:\Keil_v5\ARM\PACK\ARM\CMSIS\5.4.0\Device\ARM\ARMCM3\Include`.
+  These two include paths are hard-coded in `boards/lpxx00/Makefile`, so a
+  non-default Keil location also needs those paths adjusted there.
+
+On Windows, `boards/lpxx00/HFEASY.uvprojx` can be opened in Keil uVision
+instead: build target `LPXX00`. Its after-build steps run `fromelf` and
+`gen_upgrade_bin.exe`, producing the same `build/lpxx00/HFEASY.bin` and
+`HFEASY_UPGRADE.bin`.
+
+There is no auto-setup script for `lpxx00`: `boards/lpb130/tools/build.sh`
+below is for `lpb130` only (it passes `BOARD=lpb130` to make).
 
 
 
-# Aternative auto-build for lpb130
+# Alternative auto-build for lpb130
 
 Linux or WSL (Debian/Ubuntu), no root needed. From the repository root:
 
