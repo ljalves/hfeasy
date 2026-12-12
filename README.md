@@ -66,6 +66,68 @@ After flashing hfeasy, open web page:
 * Any LPB100/LPT100F/LPB130 device should be supported using the custom config option
 
 
+# Milight hub gateway
+
+The Milight (LimitlessLED) WiFi bridge uses an HF-LPB100 as a WiFi to serial
+bridge: a separate MCU on the bridge talks to the 2.4 GHz radio. The bootloader
+page at `http://<device_ip>/iweb.html` is therefore the expected one and the
+module is recognised by this firmware. However, hfeasy only drives the module
+GPIOs (relay, dimmer, LEDs and buttons). It does not implement the UART command
+set used by the bridge MCU, so flashing hfeasy replaces the gateway firmware and
+the paired lights can no longer be controlled.
+
+The module can still be used with hfeasy as a custom LPB100 device if it is
+repurposed and its GPIOs are wired to something hfeasy supports. Back up the
+original firmware first: `/iweb.html` can upload a new image but cannot download
+the existing one.
+
+## UART protocol
+
+The stock firmware keeps the HF-LPB100 in transparent transmission mode: the
+UDP payload bytes are forwarded unchanged to the UART and the bridge MCU
+answers on the same UART. Sniffing the UART therefore gives the same frames as
+capturing the UDP traffic (port 5987 on the v6/iBox2 bridge), and the protocol
+is documented by several Milight projects.
+
+Session (UDP port 5987):
+
+1. Scan: broadcast `13 00 00 00 24 03 <rand:2> 02` + 32 ASCII bytes, or
+   `13 00 00 00 0A 03 <rand:2> 11 <mac:6>`.
+2. Start session, TX 22 bytes:
+   `20 00 00 00 16 02 62 3A D5 ED A3 01 AE 08 2D 46 61 41 A7 F6 DC AF D3 E6 00 00 1E`
+   RX: `28 00 00 00 11 00 02 <mac:6> <unknown:6> <session id1> <session id2> 00`.
+
+Command frame (22 bytes):
+
+```
+80 00 00 00 11 <id1> <id2> 00 <seq> 00 <cmd:9> <zone> 00 <checksum>
+```
+
+* `seq`: sequence number, incremented for every command
+* `zone`: 0 = all, 1..4 = zone
+* `checksum`: sum of the 9 command bytes + zone + 0x00, modulo 256
+* the bridge answers `88 00 00 00 03 00 <seq> 00`
+
+Command bytes (`<cmd:9>`):
+
+```
+31 00 00 08 04 01 00 00 00   light on
+31 00 00 08 04 02 00 00 00   light off
+31 00 00 08 04 05 00 00 00   night light
+31 00 00 08 05 64 00 00 00   white light
+31 00 00 08 01 RR RR RR RR   colour (RR = colour value, e.g. FF red, 7A green)
+31 00 00 08 02 SS 00 00 00   saturation (0x00..0x64)
+31 00 00 08 03 BN 00 00 00   brightness (0x00..0x64)
+31 00 00 08 05 CT 00 00 00   colour temperature (0x00..0x64)
+31 00 00 08 06 MO 00 00 00   mode (0x01..0x09)
+31 00 00 08 04 04 00 00 00   mode speed -
+31 00 00 08 04 03 00 00 00   mode speed +
+```
+
+Adding support to hfeasy means implementing UART TX (and RX for the session)
+towards the bridge MCU. The UART settings can be queried from the original
+firmware with `AT+UART` or measured while sniffing.
+
 # Building
 
 Select the board for a Makefile build:
@@ -152,6 +214,27 @@ In here you can setup the wifi parameters, change the access user/pass and flash
 The access to there webpages is password protected.
 The user/pass defaults to admin/admin.
 If you upgrade to the latest official firmware, the user/pass is changed to admin/Lumlink@100
+
+# Backing up the original firmware before flashing
+
+`/iweb.html` only flashes a new image. It has no command to read the current
+one, so the backup has to be made from the hardware.
+
+On HF-LPB100/LPT100F devices the firmware is stored on an external SPI NOR
+flash chip. The only known way to dump it is to read that chip with a
+programmer:
+
+1. Open the device and identify the 8-pin SPI NOR flash chip.
+2. Read the whole chip with a programmer. Removing the chip and using a
+   socket/adapter is the most reliable option; an in-circuit clip can work but
+   the rest of the board must be unpowered and must not drive the flash pins.
+3. Keep the full chip dump, not only the application area, and verify that it
+   can be written back before flashing hfeasy.
+
+HF-LPB130 devices are recovered through the serial bootloader
+(`boards/lpb130/tools/bootloader_lpb130.bin`), but that bootloader does not
+read back the current image either. Keep the original release binary if you
+need an exact copy.
 
 # TODO
 * ... suggestions are welcome (open an issue)
