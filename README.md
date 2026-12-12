@@ -1,6 +1,12 @@
 # hfeasy
 Firmware for devices using the HF-LPx100 or LPB130 modules.
 
+Webui HFeasy 1v2
+
+<img width="653" height="860" alt="Screenshot_20261212_031406" src="https://github.com/user-attachments/assets/46e73855-e318-4346-a241-a10cd7a03d45" />
+
+---
+
 You can contribute to this project by:
 - Developing code and submit PR's
 - Posting photos/info to support new devices
@@ -59,10 +65,6 @@ After flashing hfeasy, open web page:
 
 * Any LPB100/LPT100F/LPB130 device should be supported using the custom config option
 
-
-# Devices supported with manual config:
-
-* Orvibo S20 WiWo-S20-E2 (https://github.com/ljalves/hfeasy/issues/21)
 
 # Building
 
@@ -152,8 +154,7 @@ The user/pass defaults to admin/admin.
 If you upgrade to the latest official firmware, the user/pass is changed to admin/Lumlink@100
 
 # TODO
-* Add dayly/weekly timers (configurable by webpage)
-* ... and suggestions are welcome (open an issue)
+* ... suggestions are welcome (open an issue)
 
 ## Default module web pages
 
