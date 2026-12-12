@@ -54,6 +54,22 @@ After flashing hfeasy, open web page:
 
 * Orvibo S20 WiWo-S20-E2 (https://github.com/ljalves/hfeasy/issues/21)
 
+
+# Milight hub gateway
+
+The Milight (LimitlessLED) WiFi bridge uses an HF-LPB100 as a WiFi to serial
+bridge: a separate MCU on the bridge talks to the 2.4 GHz radio. The bootloader
+page at `http://<device_ip>/iweb.html` is therefore the expected one and the
+module is recognised by this firmware. However, hfeasy only drives the module
+GPIOs (relay, dimmer, LEDs and buttons). It does not implement the UART command
+set used by the bridge MCU, so flashing hfeasy replaces the gateway firmware and
+the paired lights can no longer be controlled.
+
+The module can still be used with hfeasy as a custom LPB100 device if it is
+repurposed and its GPIOs are wired to something hfeasy supports. Back up the
+original firmware first: `/iweb.html` can upload a new image but cannot download
+the existing one.
+
 # Building
 
 Select the board for a Makefile build:
@@ -140,6 +156,27 @@ In here you can setup the wifi parameters, change the access user/pass and flash
 The access to there webpages is password protected.
 The user/pass defaults to admin/admin.
 If you upgrade to the latest official firmware, the user/pass is changed to admin/Lumlink@100
+
+# Backing up the original firmware before flashing
+
+`/iweb.html` only flashes a new image. It has no command to read the current
+one, so the backup has to be made from the hardware.
+
+On HF-LPB100/LPT100F devices the firmware is stored on an external SPI NOR
+flash chip. The only known way to dump it is to read that chip with a
+programmer:
+
+1. Open the device and identify the 8-pin SPI NOR flash chip.
+2. Read the whole chip with a programmer. Removing the chip and using a
+   socket/adapter is the most reliable option; an in-circuit clip can work but
+   the rest of the board must be unpowered and must not drive the flash pins.
+3. Keep the full chip dump, not only the application area, and verify that it
+   can be written back before flashing hfeasy.
+
+HF-LPB130 devices are recovered through the serial bootloader
+(`boards/lpb130/tools/bootloader_lpb130.bin`), but that bootloader does not
+read back the current image either. Keep the original release binary if you
+need an exact copy.
 
 # TODO
 * Add dayly/weekly timers (configurable by webpage)
