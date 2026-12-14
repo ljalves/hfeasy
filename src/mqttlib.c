@@ -138,7 +138,7 @@ enum MQTTErrors hfeasy_mqtt_init(struct mqtt_client *client,
     client->response_timeout = 30;
     client->number_of_timeouts = 0;
     client->number_of_keep_alives = 0;
-    client->typical_response_time = -1.0;
+    client->typical_response_time = -1.0f;
     client->publish_response_callback = publish_response_callback;
     client->pid_lfsr = 0;
     client->send_offset = 0;
@@ -160,7 +160,7 @@ void mqtt_init_reconnect(struct mqtt_client *client,
 
     client->socketfd = (mqtt_pal_socket_handle) -1;
 
-    mqtt_mq_init(&client->mq, NULL, 0);
+    mqtt_mq_init(&client->mq, NULL, 0uL);
 
     client->recv_buffer.mem_start = NULL;
     client->recv_buffer.mem_size = 0;
@@ -171,8 +171,9 @@ void mqtt_init_reconnect(struct mqtt_client *client,
     client->response_timeout = 30;
     client->number_of_timeouts = 0;
     client->number_of_keep_alives = 0;
-    client->typical_response_time = -1.0;
+    client->typical_response_time = -1.0f;
     client->publish_response_callback = publish_response_callback;
+    client->pid_lfsr = 0;
     client->send_offset = 0;
 
     client->inspector_callback = NULL;
@@ -189,6 +190,7 @@ void mqtt_reinit(struct mqtt_client* client,
     client->socketfd = socketfd;
 
     mqtt_mq_init(&client->mq, sendbuf, sendbufsz);
+    client->send_offset = 0;
 
     client->recv_buffer.mem_start = recvbuf;
     client->recv_buffer.mem_size = recvbufsz;
@@ -598,12 +600,14 @@ ssize_t __mqtt_send(struct mqtt_client *client)
                 msg->state = MQTT_QUEUED_AWAITING_ACK;
             }
             break;
+        case MQTT_CONTROL_PINGREQ:
+            client->number_of_keep_alives += 1;
+            /* fall through */
         case MQTT_CONTROL_CONNECT:
         case MQTT_CONTROL_PUBREC:
         case MQTT_CONTROL_PUBREL:
         case MQTT_CONTROL_SUBSCRIBE:
         case MQTT_CONTROL_UNSUBSCRIBE:
-        case MQTT_CONTROL_PINGREQ:
             msg->state = MQTT_QUEUED_AWAITING_ACK;
             break;
         default:
@@ -714,7 +718,7 @@ int __mqtt_recv(struct mqtt_client *client)
                 }
                 msg->state = MQTT_QUEUED_COMPLETE;
                 /* initialize typical response time */
-                client->typical_response_time = (double) (MQTT_PAL_TIME() - msg->time_sent);
+                client->typical_response_time = (float) (MQTT_PAL_TIME() - msg->time_sent);
                 /* check that connection was successful */
                 if (response.decoded.connack.return_code != MQTT_CONNACK_ACCEPTED) {
                     if (response.decoded.connack.return_code == MQTT_CONNACK_REFUSED_IDENTIFIER_REJECTED) {
@@ -762,7 +766,7 @@ int __mqtt_recv(struct mqtt_client *client)
                 }
                 msg->state = MQTT_QUEUED_COMPLETE;
                 /* update response time */
-                client->typical_response_time = 0.875 * (client->typical_response_time) + 0.125 * (double) (MQTT_PAL_TIME() - msg->time_sent);
+                client->typical_response_time = 0.875f * (client->typical_response_time) + 0.125f * (float) (MQTT_PAL_TIME() - msg->time_sent);
                 break;
             case MQTT_CONTROL_PUBREC:
                 /* check if this is a duplicate */
@@ -778,7 +782,7 @@ int __mqtt_recv(struct mqtt_client *client)
                 }
                 msg->state = MQTT_QUEUED_COMPLETE;
                 /* update response time */
-                client->typical_response_time = 0.875 * (client->typical_response_time) + 0.125 * (double) (MQTT_PAL_TIME() - msg->time_sent);
+                client->typical_response_time = 0.875f * (client->typical_response_time) + 0.125f * (float) (MQTT_PAL_TIME() - msg->time_sent);
                 /* stage PUBREL */
                 rv = __mqtt_pubrel(client, response.decoded.pubrec.packet_id);
                 if (rv != MQTT_OK) {
@@ -797,7 +801,7 @@ int __mqtt_recv(struct mqtt_client *client)
                 }
                 msg->state = MQTT_QUEUED_COMPLETE;
                 /* update response time */
-                client->typical_response_time = 0.875 * (client->typical_response_time) + 0.125 * (double) (MQTT_PAL_TIME() - msg->time_sent);
+                client->typical_response_time = 0.875f * (client->typical_response_time) + 0.125f * (float) (MQTT_PAL_TIME() - msg->time_sent);
                 /* stage PUBCOMP */
                 rv = __mqtt_pubcomp(client, response.decoded.pubrec.packet_id);
                 if (rv != MQTT_OK) {
@@ -816,7 +820,7 @@ int __mqtt_recv(struct mqtt_client *client)
                 }
                 msg->state = MQTT_QUEUED_COMPLETE;
                 /* update response time */
-                client->typical_response_time = 0.875 * (client->typical_response_time) + 0.125 * (double) (MQTT_PAL_TIME() - msg->time_sent);
+                client->typical_response_time = 0.875f * (client->typical_response_time) + 0.125f * (float) (MQTT_PAL_TIME() - msg->time_sent);
                 break;
             case MQTT_CONTROL_SUBACK:
                 /* release associated SUBSCRIBE */
@@ -828,7 +832,7 @@ int __mqtt_recv(struct mqtt_client *client)
                 }
                 msg->state = MQTT_QUEUED_COMPLETE;
                 /* update response time */
-                client->typical_response_time = 0.875 * (client->typical_response_time) + 0.125 * (double) (MQTT_PAL_TIME() - msg->time_sent);
+                client->typical_response_time = 0.875f * (client->typical_response_time) + 0.125f * (float) (MQTT_PAL_TIME() - msg->time_sent);
                 /* check that subscription was successful (not currently only one subscribe at a time) */
                 if (response.decoded.suback.return_codes[0] == MQTT_SUBACK_FAILURE) {
                     client->error = MQTT_ERROR_SUBSCRIBE_FAILED;
@@ -846,7 +850,7 @@ int __mqtt_recv(struct mqtt_client *client)
                 }
                 msg->state = MQTT_QUEUED_COMPLETE;
                 /* update response time */
-                client->typical_response_time = 0.875 * (client->typical_response_time) + 0.125 * (double) (MQTT_PAL_TIME() - msg->time_sent);
+                client->typical_response_time = 0.875f * (client->typical_response_time) + 0.125f * (float) (MQTT_PAL_TIME() - msg->time_sent);
                 break;
             case MQTT_CONTROL_PINGRESP:
                 /* release associated PINGREQ */
@@ -858,14 +862,21 @@ int __mqtt_recv(struct mqtt_client *client)
                 }
                 msg->state = MQTT_QUEUED_COMPLETE;
                 /* update response time */
-                client->typical_response_time = 0.875 * (client->typical_response_time) + 0.125 * (double) (MQTT_PAL_TIME() - msg->time_sent);
+                client->typical_response_time = 0.875f * (client->typical_response_time) + 0.125f * (float) (MQTT_PAL_TIME() - msg->time_sent);
                 break;
             default:
                 client->error = MQTT_ERROR_MALFORMED_RESPONSE;
                 mqtt_recv_ret = MQTT_ERROR_MALFORMED_RESPONSE;
                 break;
         }
-
+        if ((size_t) consumed
+            > (size_t) (client->recv_buffer.curr - client->recv_buffer.mem_start)) {
+            /* Defensive: an unpacker must never report more bytes consumed than it
+             * was given. Refuse rather than memmove() with a wrapped size. */
+            client->error = MQTT_ERROR_MALFORMED_RESPONSE;
+            mqtt_recv_ret = MQTT_ERROR_MALFORMED_RESPONSE;
+            break;
+        }
         {
           /* we've handled the response, now clean the buffer */
           void *dest = client->recv_buffer.mem_start;
@@ -886,11 +897,13 @@ int __mqtt_recv(struct mqtt_client *client)
 
 #define MQTT_BITFIELD_RULE_VIOLOATION(bitfield, rule_value, rule_mask) ((bitfield ^ rule_value) & rule_mask)
 
-struct {
-    const uint8_t control_type_is_valid[16];
-    const uint8_t required_flags[16];
-    const uint8_t mask_required_flags[16];
-} mqtt_fixed_header_rules = {
+struct mqtt_fixed_header_rules_s {
+    uint8_t control_type_is_valid[16];
+    uint8_t required_flags[16];
+    uint8_t mask_required_flags[16];
+};
+
+static const struct mqtt_fixed_header_rules_s mqtt_fixed_header_rules = {
     {   /* boolean value, true if type is valid */
         0x00, /* MQTT_CONTROL_RESERVED */
         0x01, /* MQTT_CONTROL_CONNECT */
@@ -1189,16 +1202,16 @@ ssize_t mqtt_pack_connection_request(uint8_t* buf, size_t bufsz,
 
     /* pack the payload */
     buf += __mqtt_pack_str(buf, client_id);
-    if (connect_flags & MQTT_CONNECT_WILL_FLAG) {
+    if (will_topic != NULL) {
         buf += __mqtt_pack_str(buf, will_topic);
         buf += __mqtt_pack_uint16(buf, will_message_size);
         memcpy(buf, will_message, will_message_size);
         buf += will_message_size;
     }
-    if (connect_flags & MQTT_CONNECT_USER_NAME) {
+    if (user_name != NULL) {
         buf += __mqtt_pack_str(buf, user_name);
     }
-    if (connect_flags & MQTT_CONNECT_PASSWORD) {
+    if (password != NULL) {
         buf += __mqtt_pack_str(buf, password);
     }
 
@@ -1345,6 +1358,17 @@ ssize_t mqtt_unpack_publish_response(struct mqtt_response *mqtt_response, const 
     /* parse variable header */
     response->topic_name_size = __mqtt_unpack_uint16(buf);
     buf += 2;
+
+    /* The topic name, plus the packet identifier when QoS > 0, must fit in the
+     * declared remaining length (MQTT 3.1.1 section 3.3). Without this check a
+     * topic length larger than the packet walks the cursor out of the buffer and
+     * makes the payload size computed below underflow. */
+    if ((size_t) response->topic_name_size + 2u
+            + ((response->qos_level > 0) ? 2u : 0u)
+        > (size_t) fixed_header->remaining_length) {
+        return MQTT_ERROR_MALFORMED_RESPONSE;
+    }
+
     response->topic_name = buf;
     buf += response->topic_name_size;
 
@@ -1465,7 +1489,7 @@ ssize_t mqtt_pack_subscribe_request(uint8_t *buf, size_t bufsz, unsigned int pac
 
     /* parse all subscriptions */
     va_start(args, packet_id);
-    while(1) {
+    for (;;) {
         const char *t = va_arg(args, const char*);
         if (t == NULL) {
             /* end of list */
@@ -1543,7 +1567,7 @@ ssize_t mqtt_pack_unsubscribe_request(uint8_t *buf, size_t bufsz, unsigned int p
 
     /* parse all subscriptions */
     va_start(args, packet_id);
-    while(1) {
+    for (;;) {
         topic[num_subs] = va_arg(args, const char*);
         if (topic[num_subs] == NULL) {
             /* end of list */
@@ -1593,16 +1617,28 @@ ssize_t mqtt_pack_unsubscribe_request(uint8_t *buf, size_t bufsz, unsigned int p
 }
 
 /* MESSAGE QUEUE */
+
+/* Queued messages are stored as an array growing down from mem_end, so mem_end must be
+   aligned for struct mqtt_queued_message. This gets that alignment without C11's _Alignof. */
+struct mqtt_mq_alignment_probe {
+    char c;
+    struct mqtt_queued_message msg;
+};
+#define MQTT_MQ_ALIGNMENT (sizeof(struct mqtt_mq_alignment_probe) - sizeof(struct mqtt_queued_message))
+
 void mqtt_mq_init(struct mqtt_message_queue *mq, void *buf, size_t bufsz) 
 {
-    if(buf != NULL)
-    {
-      mq->mem_start = buf;
-      mq->mem_end = (unsigned char*)buf + bufsz;
-      mq->curr = buf;
-      mq->queue_tail = mq->mem_end;
-      mq->curr_sz = mqtt_mq_currsz(mq);
+    /* round mem_end down to MQTT_MQ_ALIGNMENT (only the low bits of the address matter) */
+    size_t misalignment = ((size_t) buf + bufsz) % MQTT_MQ_ALIGNMENT;
+    if (misalignment > bufsz) {
+        misalignment = bufsz;
     }
+
+    mq->mem_start = buf;
+    mq->mem_end = (uint8_t *)buf + bufsz - misalignment;
+    mq->curr = (uint8_t *)buf;
+    mq->queue_tail = (struct mqtt_queued_message *)mq->mem_end;
+    mq->curr_sz = buf == NULL ? 0 : mqtt_mq_currsz(mq);
 }
 
 struct mqtt_queued_message* mqtt_mq_register(struct mqtt_message_queue *mq, size_t nbytes)
@@ -1665,7 +1701,7 @@ void mqtt_mq_clean(struct mqtt_message_queue *mq) {
     mq->curr_sz = mqtt_mq_currsz(mq);
 }
 
-struct mqtt_queued_message* mqtt_mq_find(struct mqtt_message_queue *mq, enum MQTTControlPacketType control_type, uint16_t *packet_id)
+struct mqtt_queued_message* mqtt_mq_find(const struct mqtt_message_queue *mq, enum MQTTControlPacketType control_type, const uint16_t *packet_id)
 {
     struct mqtt_queued_message *curr;
     for(curr = mqtt_mq_get(mq, 0); curr >= mq->queue_tail; --curr) {
@@ -1726,14 +1762,14 @@ ssize_t mqtt_unpack_response(struct mqtt_response* response, const uint8_t *buf,
 ssize_t __mqtt_pack_uint16(uint8_t *buf, uint16_t integer)
 {
   uint16_t integer_htons = MQTT_PAL_HTONS(integer);
-  memcpy(buf, &integer_htons, 2);
+  memcpy(buf, &integer_htons, 2uL);
   return 2;
 }
 
 uint16_t __mqtt_unpack_uint16(const uint8_t *buf)
 {
   uint16_t integer_htons;
-  memcpy(&integer_htons, buf, 2);
+  memcpy(&integer_htons, buf, 2uL);
   return MQTT_PAL_NTOHS(integer_htons);
 }
 
@@ -1753,20 +1789,21 @@ ssize_t __mqtt_pack_str(uint8_t *buf, const char* str) {
     return length + 2;
 }
 
-static const char *MQTT_ERRORS_STR[] = {
+static const char * const MQTT_ERRORS_STR[] = {
     "MQTT_UNKNOWN_ERROR",
     __ALL_MQTT_ERRORS(GENERATE_STRING)
 };
 
 const char* mqtt_error_str(enum MQTTErrors error) {
-    int offset = error - MQTT_ERROR_UNKNOWN;
-    if (offset >= 0) {
-        return MQTT_ERRORS_STR[offset];
+    if (error < 0) {
+        unsigned int offset = (unsigned int) (error - MQTT_ERROR_UNKNOWN);
+        if (offset < sizeof(MQTT_ERRORS_STR) / sizeof(MQTT_ERRORS_STR[0])) {
+            return MQTT_ERRORS_STR[offset];
+        }
+        return MQTT_ERRORS_STR[0];
     } else if (error == 0) {
         return "MQTT_ERROR: Buffer too small.";
-    } else if (error > 0) {
-        return "MQTT_OK";
     } else {
-        return MQTT_ERRORS_STR[0];
+        return "MQTT_OK";
     }
 }
