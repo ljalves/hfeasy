@@ -115,8 +115,8 @@ SOFTWARE.
 #define MQTT_PAL_NTOHS(s) ntohs(s)
 #define MQTT_PAL_TIME() time(NULL)
 #define MQTT_PAL_MUTEX_INIT(mtx_ptr) hfthread_mutext_new(mtx_ptr)
-#define MQTT_PAL_MUTEX_LOCK(mtx_ptr) hfthread_mutext_lock(mtx_ptr)
-#define MQTT_PAL_MUTEX_UNLOCK(mtx_ptr) hfthread_mutext_unlock(mtx_ptr)
+#define MQTT_PAL_MUTEX_LOCK(mtx_ptr) hfthread_mutext_lock(*(mtx_ptr))
+#define MQTT_PAL_MUTEX_UNLOCK(mtx_ptr) hfthread_mutext_unlock(*(mtx_ptr))
 
 typedef time_t mqtt_pal_time_t;
 typedef hfthread_mutex_t mqtt_pal_mutex_t;
