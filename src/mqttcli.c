@@ -27,8 +27,8 @@ SOFTWARE.
 
 #define MAX(a,b) (((a)>(b))?(a):(b))
 
-#define MQTT_TX_BUF_SIZE   1024
-#define MQTT_RX_BUF_SIZE   1024
+#define MQTT_TX_BUF_SIZE   2048
+#define MQTT_RX_BUF_SIZE   2048
 
 #define MQTT_SYNC_DELAY    200 /* ms */
 #define MQTT_PING_PERIOD   30  /* sec */
@@ -66,9 +66,6 @@ enum {
 };
 
 static struct mqtt_client mqttcli;
-
-static uint8_t *txbuf; /* should be large enough to hold multiple whole mqtt messages */
-static uint8_t *rxbuf; /* should be large enough any whole mqtt message expected to be received */
 
 int USER_FUNC mqttcli_get_qos(void)
 {
@@ -350,11 +347,13 @@ static void USER_FUNC mqttcli_thread(void* client)
 {
 	struct hfeasy_state *state = config_get_state();
 	struct mqtt_client *c = (struct mqtt_client*) client;
-	static uint8_t STATE = 0;
+	uint8_t STATE = MQTTCLI_STATE_IDLE;
 	unsigned int status_update_cnt = 0;
 	char *topic;
 	char lwm[8];
-	
+	uint8_t *txbuf = NULL; /* should be large enough to hold multiple whole mqtt messages */
+	uint8_t *rxbuf = NULL; /* should be large enough any whole mqtt message expected to be received */
+	mqtt_init_reconnect(c, NULL, NULL, publish_callback);
 	while(1) {
 		STACK_MONITOR("mqttcli", MQTTCLI_THREAD_STACK_SIZE);
 		switch(STATE) {
@@ -394,19 +393,22 @@ static void USER_FUNC mqttcli_thread(void* client)
 						topic = hfeasy_malloc(MQTT_MAX_TOPIC_LEN);
 						if (topic == NULL) {
 							log_printf(LOG_ERROR, "mqttcli", "topic@mqttcli_thread malloc failed");
-							STATE = MQTTCLI_STATE_DISCONNECT;
+							close(fd);
+							STATE = MQTTCLI_STATE_FREERX;
 							break;
 						}
 
-						/* connected, init mqtt */
-						hfeasy_mqtt_init(client, fd, txbuf, MQTT_TX_BUF_SIZE, rxbuf, MQTT_RX_BUF_SIZE, publish_callback);
+						/* Reuse the client's mutex across reconnects. */
+						mqtt_reinit(c, fd, txbuf, MQTT_TX_BUF_SIZE,
+									rxbuf, MQTT_RX_BUF_SIZE);
+						MQTT_PAL_MUTEX_LOCK(&c->mutex);
 						
 						mqttcli_get_topic(topic, "tele", "LWT");
 						strcpy(lwm, "Offline");
 						hfeasy_mqtt_connect(client, state->mac_addr_s, topic, lwm, strlen(lwm), user, pass, MQTT_CONNECT_WILL_RETAIN | MQTT_CONNECT_WILL_QOS_2, 60);
 						if (c->error != MQTT_OK) {
-							log_printf(LOG_ERROR, "mqttcli", "%s", mqtt_error_str(c->error));
 							STATE = MQTTCLI_STATE_DISCONNECT;
+							log_printf(LOG_ERROR, "mqttcli", "%s", mqtt_error_str(c->error));
 						} else {
 							STATE = MQTTCLI_STATE_RUN;
 							state->mqtt_ready = 1;
@@ -421,6 +423,8 @@ static void USER_FUNC mqttcli_thread(void* client)
 							
 							/* send auto-discovery msg */
 							mqttcli_send_autodiscovery();
+							if (mqtt_sync(c) != MQTT_OK)
+								log_printf(LOG_ERROR, "mqttcli", "mqtt_sync error: %s", mqtt_error_str(c->error));
 
 							/* status update timer (first update in 5 seconds) */
 							status_update_cnt = MQTT_STATUS_COUNT - (5 * 1000 / MQTT_SYNC_DELAY);
