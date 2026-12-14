@@ -103,7 +103,7 @@ static void USER_FUNC led_timer_handler(hftimer_handle_t timer)
 void USER_FUNC led_ctrl(uint8_t led, char *a)
 {
 	struct hfeasy_state *state = config_get_state();
-	hftimer_handle_t *led_timer;
+	hftimer_handle_t led_timer;
 	int f;
 
 	switch (led) {
@@ -159,7 +159,6 @@ void USER_FUNC led_init(void)
 		int gpio_inv = (i == 0) ? GPIO_INV_LED1 : GPIO_INV_LED2;
 		int tmr_id = (i == 0) ? HFTIMER_ID_LED1 : HFTIMER_ID_LED2;
 		int f = (i == 0) ? FUNC_LED1 : FUNC_LED2;
-		const char *tmr_name = (i == 0) ? "led1" : "led2";
 	
 		if (*gpio_pin(led_gpio) != HFM_NOPIN) {
 			led_actions[i] = hfeasy_malloc(MAX_LED_ACTION_LEN + 1);
@@ -171,7 +170,7 @@ void USER_FUNC led_init(void)
 
 			led_idx[i] = 0;
 			led_actions[i][0] = '\0';
-			hfeasy_timer_create(tmr_name, 1, false, tmr_id, led_timer_handler, 0);
+			hfeasy_timer_create(tmr_id, 1, false, led_timer_handler);
 			
 			state->func_state |= f;
 		}

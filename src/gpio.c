@@ -285,7 +285,7 @@ int hf_gpio_fid_to_pid_map_table[HFM_MAX_FUNC_CODE]=
 #error "platform not supported"
 #endif
 
-#define GPIO_BUTTON_THREAD_STACK_SIZE (128)
+#define GPIO_BUTTON_THREAD_STACK_SIZE (512)
 
 const int *gpio = NULL;
 
@@ -407,7 +407,7 @@ static volatile int irq_flag = 0;
 static void USER_FUNC debounce_timer_handler(hftimer_handle_t timer)
 {
 	struct hfeasy_state *state = config_get_state();
-	hftimer_handle_t *recovery_timer = hfeasy_timer_get(HFTIMER_ID_RECOVERY);
+	hftimer_handle_t recovery_timer = hfeasy_timer_get(HFTIMER_ID_RECOVERY);
 
 	if (state->func_state & FUNC_BTN_PUSH) {
 		if (gpio_get_state(GPIO_SWITCH_PUSH) == 0) {
@@ -441,7 +441,7 @@ static void USER_FUNC debounce_timer_handler(hftimer_handle_t timer)
 
 static void USER_FUNC switch_irqhandler_toggle(uint32_t arg1, uint32_t arg2)
 {
-	hftimer_handle_t *debounce_timer = hfeasy_timer_get(HFTIMER_ID_DEBOUNCE);
+	hftimer_handle_t debounce_timer = hfeasy_timer_get(HFTIMER_ID_DEBOUNCE);
 	if (key_counter == 0) {
 		key_counter++;
 	}
@@ -457,14 +457,12 @@ static void USER_FUNC switch_irqhandler_push(uint32_t arg1, uint32_t arg2)
 		key_counter++;
 		if (state->func_state & FUNC_RELAY)
 			irq_flag |= 2;
-			//relay_set(RELAY_TOGGLE, RELAY_SRC_SWITCH);
 
 		if (state->func_state & FUNC_DIMMER)
 			irq_flag |= 4;
-			//dimmer_set(DIMMER_TOGGLE, RELAY_SRC_SWITCH);
 		
 	}
-	irq_flag |= 1;//hftimer_start(debounce_timer);
+	irq_flag |= 1;
 }
 
 
@@ -532,9 +530,9 @@ void USER_FUNC hfeasy_gpio_init(void)
 		if (hfgpio_configure_fpin_interrupt(GPIO_SWITCH_TOGGLE,
 					HFM_IO_TYPE_INPUT | HFPIO_IT_EDGE | HFPIO_PULLUP,
 					switch_irqhandler_toggle, 1) != HF_SUCCESS)
-			log_printf(LOG_ERROR, "gpio", "func: switch_toggle irq fail");
+			log_printf(LOG_ERROR, "gpio", "switch_toggle irq init fail");
 		state->func_state |= FUNC_BTN_TOG;
-		log_printf(LOG_DEBUG, "gpio", "func: switch_toggle inited");
+		log_printf(LOG_DEBUG, "gpio", "switch_toggle irq init");
 	}
 
 	if (hf_gpio_fid_to_pid_map_table[GPIO_SWITCH_PUSH] != HFM_NOPIN) {
@@ -542,20 +540,20 @@ void USER_FUNC hfeasy_gpio_init(void)
 		if (hfgpio_configure_fpin_interrupt(GPIO_SWITCH_PUSH,
 					HFM_IO_TYPE_INPUT | HFPIO_IT_FALL_EDGE | HFPIO_PULLUP,
 					switch_irqhandler_push, 1) != HF_SUCCESS)
-			log_printf(LOG_ERROR, "gpio", "func: switch_push irq fail");
-		log_printf(LOG_DEBUG, "gpio", "func: switch_push inited");
+			log_printf(LOG_ERROR, "gpio", "switch_push irq setup fail");
+		log_printf(LOG_DEBUG, "gpio", "switch_push irq setup");
 		state->func_state |= FUNC_BTN_PUSH;
 	}
 	
-	if (hfeasy_timer_create("debouncer", state->cfg.debounce_time, false, HFTIMER_ID_DEBOUNCE, debounce_timer_handler, 0) == NULL)
-		log_printf(LOG_ERROR, "gpio", "gpio: error creating debounce timer");
+	if (hfeasy_timer_create(HFTIMER_ID_DEBOUNCE, state->cfg.debounce_time, false, debounce_timer_handler) == NULL)
+		log_printf(LOG_ERROR, "gpio", "creating debounce timer");
 
-	if (hfeasy_timer_create("recovery", state->cfg.recovery_time, false, HFTIMER_ID_RECOVERY, recovery_timer_handler, 0) == NULL)
-		log_printf(LOG_ERROR, "gpio", "gpio: error creating recovery timer");
+	if (hfeasy_timer_create(HFTIMER_ID_RECOVERY, state->cfg.recovery_time, false, recovery_timer_handler) == NULL)
+		log_printf(LOG_ERROR, "gpio", "creating recovery timer");
 
 	if (state->func_state & FUNC_BTN_PUSH) {
 		if(hfthread_create((PHFTHREAD_START_ROUTINE) button_handler, "button_handler", GPIO_BUTTON_THREAD_STACK_SIZE / 4, NULL, HFTHREAD_PRIORITIES_LOW, NULL, NULL) != HF_SUCCESS) {
-			log_printf(LOG_ERROR, "gpio", "error starting button_handler thread");
+			log_printf(LOG_ERROR, "gpio", "button_handler thread");
 		}
 	}
 	

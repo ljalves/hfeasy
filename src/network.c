@@ -553,7 +553,7 @@ void USER_FUNC network_init(void)
 	/* wifi connection monitor (failsafe)
 	   after startup if the device is in STA mode and can't connect to
 	   a network within 1 minute APSTA mode is enabled */
-	hftimer_start(hfeasy_timer_create("wifimon", 60000, false, HFTIMER_ID_WIFIMON, wifi_monitor_tmr, 0));
+	hftimer_start(hfeasy_timer_create(HFTIMER_ID_WIFIMON, 60000, false, wifi_monitor_tmr));
 
 
 	/* wait for wifi driver init */

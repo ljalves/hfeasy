@@ -558,7 +558,7 @@ static void USER_FUNC buzzer_timer_handler(hftimer_handle_t timer)
 
 void USER_FUNC buzzer_play(uint8_t tone)
 {
-	hftimer_handle_t *t = hfeasy_timer_get(HFTIMER_ID_BUZZER);
+	hftimer_handle_t t = hfeasy_timer_get(HFTIMER_ID_BUZZER);
 
 	hftimer_stop(t);
 	hfgpio_pwm_disable(GPIO_BUZZER);
@@ -583,14 +583,14 @@ void USER_FUNC buzzer_init(void)
 		return;
 	
 	hfgpio_configure_fpin(GPIO_BUZZER, HFM_IO_OUTPUT_0);
-	hfeasy_timer_create("buzzer", 10, false, HFTIMER_ID_BUZZER, buzzer_timer_handler, 0);
+	hfeasy_timer_create(HFTIMER_ID_BUZZER, 10, false, buzzer_timer_handler);
 	state->func_state |= FUNC_BUZZER;
 }
 
 void USER_FUNC buzzer_deinit(void)
 {
 	struct hfeasy_state *state = config_get_state();
-	hftimer_handle_t *t = hfeasy_timer_get(HFTIMER_ID_BUZZER);
+	hftimer_handle_t t = hfeasy_timer_get(HFTIMER_ID_BUZZER);
 
 	if (state->func_state & FUNC_BUZZER) {
 		hfgpio_configure_fpin(GPIO_BUZZER, HFM_IO_TYPE_INPUT);

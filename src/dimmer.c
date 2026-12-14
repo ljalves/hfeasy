@@ -109,16 +109,12 @@ static void USER_FUNC switch_up_timer_cbk(hftimer_handle_t htimer)
 
 static void USER_FUNC switch_up_irqhandler(uint32_t arg1, uint32_t arg2)
 {
-	hftimer_handle_t *dimmer_kup_timer = hfeasy_timer_get(HFTIMER_ID_UP);
-
-	if(dimmer_kup_timer == NULL)
-		hfeasy_timer_create("key_up_debounce", 30, false, HFTIMER_ID_UP, switch_up_timer_cbk, 0);
-
+	hftimer_handle_t dimmer_kup_timer = hfeasy_timer_get(HFTIMER_ID_UP);
 	is_first_sw = 1;
 	hftimer_change_period(dimmer_kup_timer, 30);
 }
 
-static void USER_FUNC switch_dn_timer_cbk( hftimer_handle_t htimer )
+static void USER_FUNC switch_dn_timer_cbk(hftimer_handle_t htimer)
 {
 	struct hfeasy_state *state = config_get_state();
 
@@ -139,11 +135,7 @@ static void USER_FUNC switch_dn_timer_cbk( hftimer_handle_t htimer )
 
 static void USER_FUNC switch_dn_irqhandler(uint32_t arg1, uint32_t arg2)
 {
-	hftimer_handle_t *dimmer_kdn_timer = hfeasy_timer_get(HFTIMER_ID_DN);
-
-	if (dimmer_kdn_timer == NULL)
-		hfeasy_timer_create("key_down_debounce", 30, false, HFTIMER_ID_DN, switch_dn_timer_cbk, 0);
-
+	hftimer_handle_t dimmer_kdn_timer = hfeasy_timer_get(HFTIMER_ID_DN);
 	is_first_sw = 1;
 	hftimer_change_period(dimmer_kdn_timer, 30);
 }
@@ -168,6 +160,7 @@ void USER_FUNC dimmer_init(void)
 				switch_up_irqhandler, 1) != HF_SUCCESS)
 			u_printf("failed to add key up interrupt\n");
 		state->func_state |= FUNC_BTN_UP;
+		hfeasy_timer_create(HFTIMER_ID_UP, 30, false, switch_up_timer_cbk);
 	}
 
 	/* down button */
@@ -177,6 +170,7 @@ void USER_FUNC dimmer_init(void)
 					switch_dn_irqhandler, 1) != HF_SUCCESS)
 			u_printf("failed to add key down interrupt\n");
 		state->func_state |= FUNC_BTN_DN;
+		hfeasy_timer_create(HFTIMER_ID_DN, 30, false, switch_dn_timer_cbk);
 	}	
 
 	/*if (state->cfg.pwron_state == 0xff) {

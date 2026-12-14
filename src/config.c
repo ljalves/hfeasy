@@ -1018,7 +1018,7 @@ void USER_FUNC config_init(void)
 	if (hfsys_register_system_event(sys_event_callback) != HF_SUCCESS)
 		log_printf(LOG_ERROR, "config", "error registering system event callback");
 
-	hfeasy_timer_create("reboot", 2000, false, HFTIMER_ID_RESET, reboot_timer_handler, 0);
+	hfeasy_timer_create(HFTIMER_ID_RESET, 2000, false, reboot_timer_handler);
 	
 	/* register webpages */
 	httpd_add_page("/", httpd_page_main, NULL);

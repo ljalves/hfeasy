@@ -32,20 +32,22 @@ void process_init(void)
         hfeasy_systimers[i] = NULL;
 }
 
-hftimer_handle_t* hfeasy_timer_create(const char *name, int32_t period,
-    bool auto_reload,uint32_t timer_id, hf_timer_callback p_callback,uint32_t flags)
+hftimer_handle_t hfeasy_timer_create(uint32_t timer_id, int32_t period,
+    bool auto_reload, hf_timer_callback p_callback)
 {
-    hftimer_handle_t *t;
+    hftimer_handle_t t;
     if (timer_id >= HFTIMER_ID_TOTAL) {
-        log_printf(LOG_ERROR, "process", "fail to add system timer %s: bad id");
+        log_printf(LOG_ERROR, "process", "fail to add system timer bad id (%d)", timer_id);
         return NULL;
     }
-    t = hftimer_create(name, period, auto_reload, timer_id, p_callback, flags);
+    t = hftimer_create("tmr", period, auto_reload, timer_id, p_callback, 0);
+    if (t == NULL)
+        log_printf(LOG_ERROR, "process", "fail to create system timer (%d)", timer_id);
     hfeasy_systimers[timer_id] = t;
     return t;
 }
 
-hftimer_handle_t* hfeasy_timer_get(uint32_t id)
+hftimer_handle_t hfeasy_timer_get(uint32_t id)
 {
     return hfeasy_systimers[id];
 }

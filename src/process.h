@@ -1,7 +1,7 @@
 #ifndef _PROCESS_H_
 #define _PROCESS_H_
 
-#include "hfeasy.h"
+//#include "hfeasy.h"
 
 enum {
 	HFTIMER_ID_DEBOUNCE = 0,
@@ -20,10 +20,10 @@ enum {
 
 void process_init(void);
 
-hftimer_handle_t* hfeasy_timer_create(const char *name, int32_t period,
-    bool auto_reload,uint32_t timer_id, hf_timer_callback p_callback,uint32_t flags);
+hftimer_handle_t hfeasy_timer_create(uint32_t timer_id, int32_t period,
+    bool auto_reload, hf_timer_callback p_callback);
 
-hftimer_handle_t* hfeasy_timer_get(uint32_t id);
+hftimer_handle_t hfeasy_timer_get(uint32_t id);
 
 void hfeasy_stop_timers(void);
 

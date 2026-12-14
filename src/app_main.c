@@ -45,7 +45,7 @@ int USER_FUNC app_main(void)
 						hfsys_get_sdk_version(), __DATE__, __TIME__);
 	
 #if HFEASY_LOG_LEVEL >= LOG_DEBUG
-	hftimer_start(hfeasy_timer_create("memmon", 5000, true, HFTIMER_ID_MEMMON, memmory_monitor_cbk, 0));
+	hftimer_start(hfeasy_timer_create(HFTIMER_ID_MEMMON, 5000, true, memmory_monitor_cbk));
 #endif
 
 	config_init();
