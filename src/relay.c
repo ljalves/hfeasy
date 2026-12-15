@@ -59,7 +59,8 @@ void USER_FUNC relay_set(uint8_t action, uint8_t source)
 		set_relay_pin(0);
 	}
 	//hfsys_nvm_write(0, (char *) &state->relay_state, sizeof(state->relay_state));
-	relay_publish_state();
+	if (source != RELAY_SRC_MQTT)
+		relay_publish_state();
 }
 
 

@@ -85,7 +85,8 @@ void USER_FUNC dimmer_set(uint8_t lvl, uint8_t source)
 			state->dimmer_level = lvl;
 	}
 
-	dimmer_publish_state(on_off);
+	if (source != RELAY_SRC_MQTT)
+		dimmer_publish_state(on_off);
 	//hfsys_nvm_write(0, (char *) &state->relay_state, sizeof(state->relay_state));
 	//hfsys_nvm_write(sizeof(state->relay_state), (char *) &state->dimmer_level, sizeof(state->dimmer_level));
 }
