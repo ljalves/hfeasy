@@ -7,7 +7,7 @@
 #define HTTPD_SERVER_PORT		80
 #define HTTPD_MAX_PAGES			32
 #define HTTPD_RECV_TIMEOUT 		3000
-#define HTTPD_CONNECT_TIMEOUT 	200
+#define HTTPD_CONNECT_TIMEOUT 	1000
 #define HTTPD_SEND_TIMEOUT 		5000
 
 static struct httpd_page httpd_pages[HTTPD_MAX_PAGES] = {
@@ -511,6 +511,9 @@ static int http_recv_data(int fd, char *buffer, int len, struct sockaddr_in *s)
 				log_printf(LOG_ERROR, "httpd",
 						"request incomplete (received %d bytes, expected %d)",
 						recvLen, request_len);
+			log_printf(LOG_DEBUG, "httpd",
+					"select ret=%d errno=%d recv=%d expected=%d",
+					ret, errno, recvLen, request_len);
 			return -1;
 		}
 
@@ -593,6 +596,7 @@ static int http_recv_data(int fd, char *buffer, int len, struct sockaddr_in *s)
 		eol = strstr(buffer, "\r\n");
 		if (eol == NULL) {                      /* should not happen, but be safe */
 			http_send_error(&req, HTTP_HDR_BAD_REQUEST, "Invalid request line");
+			log_printf(LOG_ERROR, "httpd", "invalid request line");
 			return -1;
 		}
 		sp1 = memchr(buffer, ' ', (size_t)(eol - buffer));
@@ -618,6 +622,7 @@ static int http_recv_data(int fd, char *buffer, int len, struct sockaddr_in *s)
 			req.method = HTTPD_METHOD_POST;
 		else {
 			http_send_error(&req, HTTP_HDR_METHOD_NOT_ALLOWED, "Method not allowed");
+			log_printf(LOG_ERROR, "httpd", "method not allowed");
 			return -1;
 		}
 
@@ -670,6 +675,7 @@ static int http_recv_data(int fd, char *buffer, int len, struct sockaddr_in *s)
 			hfeasy_free(url);
 			if (body != NULL)
 				hfeasy_free(body);
+			log_printf(LOG_ERROR, "httpd", "too many arguments");
 			return -1;
 		}
 
