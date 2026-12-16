@@ -121,21 +121,22 @@ static const char *ntp_config_page =
 	"</script>"\
 	"</body></html>";
 
-static void USER_FUNC httpd_page_ntp(char *url, char *rsp)
+static void USER_FUNC httpd_page_ntp(httpd_request_t *req)
 {
 	struct hfeasy_state *state = config_get_state();
-	char *tmp;
+	char *tmp, *cmd;
 	int ret;
 	char tz_s[5], *now_s, *ntpip, *words[5] = {NULL};
 	int ntpsync = 0, en = 0;
+	int len = HTTPD_BUFFER_LEN;
 
-	tmp = hfeasy_malloc(100 + 50*2);
-	if (tmp == NULL) {
-		log_printf(LOG_ERROR, "ntp", "tmp@httpd_page_ntp malloc fail");
+	cmd = hfeasy_malloc(150 + 50*2);
+	if (cmd == NULL) {
+		log_printf(LOG_ERROR, "ntp", "cmd@httpd_page_ntp malloc fail");
 		return;
 	}
 
-	now_s = tmp + 100;
+	now_s = cmd + 150;
 	ntpip = now_s + 50;
 
 	time_t now = hf_time();
@@ -158,24 +159,24 @@ static void USER_FUNC httpd_page_ntp(char *url, char *rsp)
 	}
 #endif
 
-	ret = httpd_arg_find(url, "apply", tmp);
+	ret = httpd_arg_find(req, "apply", &tmp);
 	if (ret) {
 		/* set ntp enabled/disabled */
-		ret = httpd_arg_find(url, "en", tmp);
-		if (ret) {
-			strcpy(tmp, "AT+NTPEN=on");
+		ret = httpd_arg_find(req, "en", &tmp);
+		if (ret > 0) {
+			strcpy(cmd, "AT+NTPEN=on");
 			en = 1;
 		} else {
-			strcpy(tmp, "AT+NTPEN=off");
+			strcpy(cmd, "AT+NTPEN=off");
 		}
-		at_cmd(tmp, words, 1, 99);
+		at_cmd(cmd, words, 1, 99);
 
 		/* set ntp server ip */
-		ret = httpd_arg_find(url, "ntpip", tmp);
-		if (ret == 1) {
+		ret = httpd_arg_find(req, "ntpip", &tmp);
+		if (ret == 2) {
 			strcpy(ntpip, tmp);
-			sprintf(tmp, "AT+NTPSER=%s", ntpip);
-			if (at_cmd(tmp, words, 2, 99)) {
+			sprintf(cmd, "AT+NTPSER=%s", ntpip);
+			if (at_cmd(cmd, words, 2, 99)) {
 				if (strcmp(words[1], "Not") == 0)
 					log_printf(LOG_ERROR, "ntp", "hostnames not supported (%s), only ip", ntpip);
 				else
@@ -186,19 +187,19 @@ static void USER_FUNC httpd_page_ntp(char *url, char *rsp)
 		}
 		
 		/* set ntp sync interval */
-		ret = httpd_arg_find(url, "ntpsync", tmp);
-		if (ret == 1) {
+		ret = httpd_arg_find(req, "ntpsync", &tmp);
+		if (ret == 2) {
 			ntpsync = atoi(tmp);
-			snprintf(tmp, 49, "AT+NTPRF=%d", ntpsync / 10);
-			if (at_cmd(tmp, words, 1, 99)) {
+			snprintf(cmd, 49, "AT+NTPRF=%d", ntpsync / 10);
+			if (at_cmd(cmd, words, 1, 99)) {
 				log_printf(LOG_INFO, "ntp", "set sync interval to %d minutes", ntpsync);
 			} else {
 				log_printf(LOG_ERROR, "ntp", "error setting sync interval (%d)", ntpsync);
 			}
 		}
 
-		ret = httpd_arg_find(url, "tz", tmp);
-		if (ret == 1) {
+		ret = httpd_arg_find(req, "tz", &tmp);
+		if (ret == 2) {
 			ret = atoi(tmp);
 			if ((ret < -12) || (ret > 12)) {
 				log_printf(LOG_ERROR, "ntp", "tz out of range (%d)", ret);
@@ -209,22 +210,22 @@ static void USER_FUNC httpd_page_ntp(char *url, char *rsp)
 
 	} else {
 		/* get ntp server ip */
-		strcpy(tmp, "AT+NTPSER");
-		if (at_cmd(tmp, words, 2, 99)) {
+		strcpy(cmd, "AT+NTPSER");
+		if (at_cmd(cmd, words, 2, 99)) {
 			strcpy(ntpip, words[1]);
 			log_printf(LOG_INFO, "ntp", "server ip=%s", ntpip);
 		}
 		
 		/* get sync interval */
-		strcpy(tmp, "AT+NTPRF");
-		if (at_cmd(tmp, words, 2, 99)) {
+		strcpy(cmd, "AT+NTPRF");
+		if (at_cmd(cmd, words, 2, 99)) {
 			ntpsync = atoi(words[1]) * 10;
 			log_printf(LOG_INFO, "ntp", "sync=%d", ntpsync);
 		}
 
 		/* get enabled/disabled */
-		strcpy(tmp, "AT+NTPEN");
-		if (at_cmd(tmp, words, 2, 99)) {
+		strcpy(cmd, "AT+NTPEN");
+		if (at_cmd(cmd, words, 2, 99)) {
 			en = strcmp(words[1], "on") == 0 ? 1 : 0;
 			log_printf(LOG_INFO, "ntp", "enabled=%d", en);
 		}
@@ -242,10 +243,10 @@ static void USER_FUNC httpd_page_ntp(char *url, char *rsp)
 	/* apply tz offset */
 	now += state->cfg.tz*60*60;
 	
-	snprintf(rsp, 1000, ntp_config_page, HFEASY_VERSION_MAJOR, HFEASY_VERSION_MINOR,
-	ctime(&now), tz_s, en ? "checked" : "", ntpip, ntpsync);
-
-	hfeasy_free(tmp);
+	len -= httpd_send_header(req, HTTP_HDR_OK, HTTP_MIME_HTML, 0, 1);
+	httpd_snprintf(req, len, ntp_config_page, HFEASY_VERSION_MAJOR, HFEASY_VERSION_MINOR,
+					ctime(&now), tz_s, en ? "checked" : "", ntpip, ntpsync);
+	hfeasy_free(cmd);
 }	
 
 void USER_FUNC timer_cron_get(struct hfeasy_config *cfg, char *out)
@@ -390,24 +391,24 @@ static const char *timer_page =
 	"</body></html>";
 
 
-static void USER_FUNC httpd_page_timer(char *url, char *rsp)
+static void USER_FUNC httpd_page_timer(httpd_request_t *req)
 {
 	struct hfeasy_state *state = config_get_state();
 	struct hfeasy_config *cfg = &state->cfg;
 	struct hfeasy_timer *tmr = state->timers;
-	char *tmp, *cron_s;
+	char *cron_s, *arg_val;
 	char *var, *now_s, *next_s;
 	int ret;
+	int len = HTTPD_BUFFER_LEN;
 
 	/* i:timer, j:0=s,1=m,2=h */
 	int i, j, cd[2][3];
 
-	tmp = hfeasy_malloc(TIMER_CRON_MAX * 2 + 4 + 90);
-	if (tmp == NULL) {
-		log_printf(LOG_ERROR, "timer", "tmp@httpd_page_timer malloc fail");
+	cron_s = hfeasy_malloc(TIMER_CRON_MAX + 90);
+	if (cron_s == NULL) {
+		log_printf(LOG_ERROR, "timer", "cron_s@httpd_page_timer malloc fail");
 		return;
 	}
-	cron_s = tmp + TIMER_CRON_MAX + 4;
 	var = cron_s + TIMER_CRON_MAX;
 	now_s = var + 10;
 	next_s = now_s + 40;
@@ -419,10 +420,10 @@ static void USER_FUNC httpd_page_timer(char *url, char *rsp)
 		for (j = 0; j < 3; j++) {
 			cd[i][j] = -1;
 			snprintf(var, 9, "cd%d%d", i, j);
-			ret = httpd_arg_find(url, var, tmp);
-			if (ret == 1){
-				cd[i][j] = atoi(tmp);
-				log_printf(LOG_DEBUG, "timer", "got %s=%s/%d ret=%d", var, tmp, cd[i][j], ret);
+			ret = httpd_arg_find(req, var, &arg_val);
+			if (ret == 2){
+				cd[i][j] = atoi(arg_val);
+				log_printf(LOG_DEBUG, "timer", "got %s=%s/%d ret=%d", var, arg_val, cd[i][j], ret);
 			}
 		}
 	}
@@ -452,9 +453,9 @@ static void USER_FUNC httpd_page_timer(char *url, char *rsp)
 	now += state->cfg.tz*60*60;
 
 	
-	ret = httpd_arg_find(url, "cron", tmp);
-	if (ret == 1) {
-		timer_cron_set(&state->cfg, tmp);
+	ret = httpd_arg_find(req, "cron", &arg_val);
+	if (ret == 2) {
+		timer_cron_set(&state->cfg, arg_val);
 		next = parse_crontab();
 	} else {
 		next = 0;
@@ -475,10 +476,11 @@ static void USER_FUNC httpd_page_timer(char *url, char *rsp)
 	strcpy(now_s, ctime(&now));
 	strcpy(next_s, ctime(&next));
 	
-	snprintf(rsp, HTTPD_MAX_PAGE_SIZE, timer_page, HFEASY_VERSION_MAJOR, HFEASY_VERSION_MINOR,
+	len -= httpd_send_header(req, HTTP_HDR_OK, HTTP_MIME_HTML, 0, 1);
+	httpd_snprintf(req, len, timer_page, HFEASY_VERSION_MAJOR, HFEASY_VERSION_MINOR,
 			cd[0][2], cd[0][1], cd[0][0], cd[1][2], cd[1][1], cd[1][0], now_s, next_s, cron_s);
 
-	hfeasy_free(tmp);
+	hfeasy_free(cron_s);
 }	
 
 
@@ -656,8 +658,8 @@ void USER_FUNC timer_init(void)
 		u_printf("timer thread create failed!\n");
 	}
 	/* cron timers are parsed by the timer thread once NTP has sync'ed */
-	httpd_add_page("/timer", httpd_page_timer, NULL);
-	httpd_add_page("/ntp", httpd_page_ntp, NULL);
+	httpd_add_page("/timer", httpd_page_timer);
+	httpd_add_page("/ntp", httpd_page_ntp);
 }
 
 

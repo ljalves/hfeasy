@@ -306,24 +306,27 @@ inline int USER_FUNC gpio_get_state(int fid)
 
 
 
-static void USER_FUNC switch_state_page(char *url, char *rsp)
+static void USER_FUNC switch_state_page(httpd_request_t *req)
 {
 	struct hfeasy_state *state = config_get_state();
-	char val[20];
+	char *val;
 	int ret;
 	int dimmer_val = 0;
 
+	int len = HTTPD_BUFFER_LEN;
+	len -= httpd_send_header(req, HTTP_HDR_OK, HTTP_MIME_HTML, 0, 1);
+
 	if (state->func_state & FUNC_BUZZER) {
-		ret = httpd_arg_find(url, "tone", val);
-		if (ret == 1) {
+		ret = httpd_arg_find(req, "tone", &val);
+		if (ret == 2) {
 			buzzer_play(atoi(val));
 			u_printf("playing tone %d\r\n", atoi(val));
 		}
 	}
 	
 	if (state->func_state & FUNC_DIMMER) {
-		ret = httpd_arg_find(url, "sw", val);
-		if (ret != 1) {
+		ret = httpd_arg_find(req, "sw", &val);
+		if (ret != 2) {
 			strcpy(val, "none");
 			dimmer_val = -1;
 		} else {
@@ -335,13 +338,13 @@ static void USER_FUNC switch_state_page(char *url, char *rsp)
 
 		leds_ctrl_if(LED_CONFIG_HTTP, "n1f", NULL); /* got data = 1 blink */
 
-		sprintf(rsp, "{ \"set\": \"%d\", \"relay_status\": \"%d\", \"level\": \"%d\" }", dimmer_val, state->relay_state, state->dimmer_level);
+		httpd_snprintf(req, len, "{ \"set\": \"%d\", \"relay_status\": \"%d\", \"level\": \"%d\" }", dimmer_val, state->relay_state, state->dimmer_level);
 	}
 	
 	
 	if (state->func_state & FUNC_RELAY) {
-		ret = httpd_arg_find(url, "sw", val);
-		if (ret != 1) { 
+		ret = httpd_arg_find(req, "sw", &val);
+		if (ret != 2) {
 			strcpy(val, "none");
 		} else {
 			/* set relay */
@@ -353,7 +356,7 @@ static void USER_FUNC switch_state_page(char *url, char *rsp)
 
 		leds_ctrl_if(LED_CONFIG_HTTP, "n1f", NULL); /* got data = 1 blink */
 		
-		sprintf(rsp, "{ \"set\": \"%s\", \"relay_status\": \"%d\" }", val, state->relay_state);
+		httpd_snprintf(req, len, "{ \"set\": \"%s\", \"relay_status\": \"%d\" }", val, state->relay_state);
 		//u_printf("ret=%d, sw='%s' relay_state=%d\r\n", ret, val, state->relay_state);
 	}
 }
@@ -374,9 +377,11 @@ const char *switch_ctrl_page_html =
 		"http.send(null);}"
 	"</script></body></html>";
 
-static void USER_FUNC switch_ctrl_page(char *url, char *rsp)
+static void USER_FUNC switch_ctrl_page(httpd_request_t *req)
 {
-	strcpy(rsp, switch_ctrl_page_html);
+	int len = HTTPD_BUFFER_LEN;
+	len -= httpd_send_header(req, HTTP_HDR_OK, HTTP_MIME_HTML, 0, 1);
+	httpd_snprintf(req, len, switch_ctrl_page_html);
 }
 
 static void USER_FUNC recovery_mode(void)
@@ -557,8 +562,8 @@ void USER_FUNC hfeasy_gpio_init(void)
 		}
 	}
 	
-	httpd_add_page("/state", switch_state_page, NULL);
-	httpd_add_page("/ctrl", switch_ctrl_page, NULL);
+	httpd_add_page("/state", switch_state_page);
+	httpd_add_page("/ctrl", switch_ctrl_page);
 }
 
 

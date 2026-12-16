@@ -21,7 +21,6 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 */
 
-#include <stdarg.h>
 #include "hfeasy.h"
 
 #define CONFIG_MAGIC_VER1  0xcd
@@ -113,23 +112,27 @@ static const char *config_page_save =
 	"<title>HFeasy config v%d.%d</title><link rel=\"stylesheet\" href=\"styles.css\"></head><body>"\
 	". Please wait...</body></html>";
 
-static void USER_FUNC httpd_page_save(char *url, char *rsp)
+static void USER_FUNC httpd_page_save(httpd_request_t *req)
 {
-	char tmp[50];
+	char *tmp;
 	int ret;
 	int save = 0;
-	
-	ret = httpd_arg_find(url, "save", tmp);
+	int len = HTTPD_BUFFER_LEN;
+
+	len -= httpd_send_header(req, HTTP_HDR_OK, HTTP_MIME_HTML, 0, 1);
+
+	ret = httpd_arg_find(req, "save", &tmp);
 	if (ret > 0) {
 		config_save();
 		save = 1;
 		reboot();
 	}
-	ret = httpd_arg_find(url, "restart", tmp);
+	ret = httpd_arg_find(req, "restart", &tmp);
 	if (ret > 0) {
 		reboot();
 	}
-	sprintf(rsp, config_page_save, HFEASY_VERSION_MAJOR, HFEASY_VERSION_MINOR, save ? "Saving config to flash" : "Restarting");
+	httpd_snprintf(req, len, config_page_save, HFEASY_VERSION_MAJOR, HFEASY_VERSION_MINOR, save ? "Saving config to flash" : "Restarting");
+	return;
 }
 
 
@@ -142,20 +145,24 @@ static const char *at_page =
 	"<tr><td>Answer<td>%s"\
 	"</table></form></body></html>";
 
-static void USER_FUNC httpd_page_at(char *url, char *rsp)
+static void USER_FUNC httpd_page_at(httpd_request_t *req)
 {
-	char tmp[100], ans[200];
-	int ret;
+	char *tmp, cmd[200], ans[200];
+	int ret, len;
 
-	ret = httpd_arg_find(url, "cmd", tmp);
-	if (ret == 1) {
-		strcat(tmp, "\r\n");
-		hfat_send_cmd(tmp, strlen(tmp)+1, ans, 199);	
+	len = HTTPD_BUFFER_LEN;
+	len -= httpd_send_header(req, HTTP_HDR_OK, HTTP_MIME_HTML, 0, 1);
+
+	ret = httpd_arg_find(req, "cmd", &tmp);
+	if (ret == 2) {
+		snprintf(cmd, sizeof(cmd), "%s\r\n", tmp);
+		hfat_send_cmd(cmd, strlen(cmd)+1, ans, 199);
 	}	else {
-		strcpy(tmp, "");
-		strcpy(ans, "");
+		cmd[0] = '\0';
+		ans[0] = '\0';
 	}
-	sprintf(rsp, at_page, HFEASY_VERSION_MAJOR, HFEASY_VERSION_MINOR, tmp, ans);
+	httpd_snprintf(req, len, at_page, HFEASY_VERSION_MAJOR, HFEASY_VERSION_MINOR, tmp, ans);
+	return;
 }
 
 
@@ -192,13 +199,14 @@ static const char *main_page =
 	"</script>"\
 	"</body></html>";
 
-static void USER_FUNC httpd_page_main(char *url, char *rsp)
+static void USER_FUNC httpd_page_main(httpd_request_t *req)
 {
-	snprintf(rsp, HTTPD_MAX_PAGE_SIZE, main_page, HFEASY_VERSION_MAJOR, HFEASY_VERSION_MINOR,
+	int len = HTTPD_BUFFER_LEN;
+	len -= httpd_send_header(req, HTTP_HDR_OK, HTTP_MIME_HTML, 0, 1);
+
+	httpd_snprintf(req, len, main_page, HFEASY_VERSION_MAJOR, HFEASY_VERSION_MINOR,
 			HFEASY_VERSION_MAJOR, HFEASY_VERSION_MINOR);
-
-	log_printf(LOG_DEBUG, "httpd", "page_size=%d", strlen(rsp));
-
+	return;
 }
 
 
@@ -252,13 +260,17 @@ static const char *config_page =
 	"</body></html>";
 
 
-static void USER_FUNC httpd_page_config(char *url, char *rsp)
+static void USER_FUNC httpd_page_config(httpd_request_t *req)
 {
-	char tmp[50];
+	char *tmp;
 	int ret;
-	
-	ret = httpd_arg_find(url, "device", tmp);
-	if (ret > 0) {
+	size_t len;
+
+	len = HTTPD_BUFFER_LEN;
+    len -= httpd_send_header(req, HTTP_HDR_OK, HTTP_MIME_HTML, 0, 1);
+
+	ret = httpd_arg_find(req, "device", &tmp);
+	if (ret == 2) {
 		state.cfg.device = atoi(tmp);
 		if (state.cfg.device >= DEVICE_END)
 			state.cfg.device = DEVICE_CUSTOM;
@@ -286,46 +298,46 @@ static void USER_FUNC httpd_page_config(char *url, char *rsp)
 
 	}
 	
-	ret = httpd_arg_find(url, "fn", tmp);
-	if (ret > 0) {
+	ret = httpd_arg_find(req, "fn", &tmp);
+	if (ret == 2) {
 		if (tmp[0] != '\0')
 			strcpy(state.cfg.friendly_name, tmp);
 		
 		state.cfg.httpd_settings = 0;
-		ret = httpd_arg_find(url, "auth", tmp);
-		if ((ret > 0) && (tmp[0] == '1'))
+		ret = httpd_arg_find(req, "auth", &tmp);
+		if ((ret == 2) && (tmp[0] == '1'))
 			state.cfg.httpd_settings |= HTTPD_AUTH;	
-		ret = httpd_arg_find(url, "cors", tmp);
-		if ((ret > 0) && (tmp[0] == '1'))
+		ret = httpd_arg_find(req, "cors", &tmp);
+		if ((ret == 2) && (tmp[0] == '1'))
 			state.cfg.httpd_settings |= HTTPD_CORS;	
 	}
 
-	ret = httpd_arg_find(url, "mn", tmp);
-	if (ret > 0) {
+	ret = httpd_arg_find(req, "mn", &tmp);
+	if (ret == 2) {
 		if (tmp[0] != '\0')
 			strcpy(state.module_name, tmp);
 	}
 
-	ret = httpd_arg_find(url, "led1", tmp);
-	if (ret > 0) {
+	ret = httpd_arg_find(req, "led1", &tmp);
+	if (ret == 2) {
 		state.cfg.led[0] = atoi(tmp);
 		if (state.cfg.led[0] >= LED_CONFIG_END)
 			state.cfg.led[0] = 0;
 	}
 	
-	ret = httpd_arg_find(url, "led2", tmp);
-	if (ret > 0) {
+	ret = httpd_arg_find(req, "led2", &tmp);
+	if (ret == 2) {
 		state.cfg.led[1] = atoi(tmp);
 		if (state.cfg.led[1] >= LED_CONFIG_END)
 			state.cfg.led[1] = 0;
 	}
 	
-	ret = httpd_arg_find(url, "pwron", tmp);
-	if (ret > 0) {
+	ret = httpd_arg_find(req, "pwron", &tmp);
+	if (ret == 2) {
 		state.cfg.pwron_state = atoi(tmp);
 	}
 	
-	snprintf(rsp, HTTPD_MAX_PAGE_SIZE, config_page, HFEASY_VERSION_MAJOR, HFEASY_VERSION_MINOR,
+	len += httpd_snprintf(req, len, config_page, HFEASY_VERSION_MAJOR, HFEASY_VERSION_MINOR,
 		state.cfg.device == 0 ? "selected" : "",
 		state.cfg.device == 1 ? "selected" : "",
 #ifdef __LPXX00__
@@ -360,7 +372,7 @@ static void USER_FUNC httpd_page_config(char *url, char *rsp)
 
 	leds_ctrl_if(LED_CONFIG_FIND, "n5f5n2f2n2f2n5f5n1f1r", "f"); /* "find" blink pattern */
 
-	//log_printf(LOG_DEBUG, "httpd", "page_size=%d", strlen(rsp));
+	return;
 }
 
 
@@ -382,57 +394,59 @@ static const char *config_page_mqtt =
 	"</table><input type=\"submit\" value=\"Apply\"></form>"\
 	"</body></html>";
 
-static void USER_FUNC httpd_page_config_mqtt(char *url, char *rsp)
+static void USER_FUNC httpd_page_config_mqtt(httpd_request_t *req)
 {
-	char tmp[50];
+	char *tmp;
 	int ret;
 	
-	ret = httpd_arg_find(url, "host", tmp);
-	if (ret > 0)
+	int len = HTTPD_BUFFER_LEN;
+	len -= httpd_send_header(req, HTTP_HDR_OK, HTTP_MIME_HTML, 0, 1);
+
+	ret = httpd_arg_find(req, "host", &tmp);
+	if (ret == 2)
 		strcpy(state.cfg.mqtt_server_hostname, tmp);
 	
-	ret = httpd_arg_find(url, "port", tmp);
-	if (ret > 0) {
+	ret = httpd_arg_find(req, "port", &tmp);
+	if (ret == 2) {
 		state.cfg.mqtt_server_port = atoi(tmp);
 		if (state.cfg.mqtt_server_port == 0)
 			state.mqtt_ready = 0;
 	}
 	
-	ret = httpd_arg_find(url, "user", tmp);
-	if (ret > 0)
+	ret = httpd_arg_find(req, "user", &tmp);
+	if (ret == 2)
 		strcpy(state.cfg.mqtt_server_user, tmp);
 
-	ret = httpd_arg_find(url, "pass", tmp);
-	if (ret > 0)
+	ret = httpd_arg_find(req, "pass", &tmp);
+	if (ret == 2)
 		strcpy(state.cfg.mqtt_server_pass, tmp);
 
-	ret = httpd_arg_find(url, "topic", tmp);
-	if (ret > 0)
+	ret = httpd_arg_find(req, "topic", &tmp);
+	if (ret == 2)
 		strcpy(state.cfg.mqtt_topic, tmp);
 		
-	ret = httpd_arg_find(url, "full_topic", tmp);
-	if (ret > 0)
+	ret = httpd_arg_find(req, "full_topic", &tmp);
+	if (ret == 2)
 		strcpy(state.cfg.mqtt_full_topic, tmp);
 
-	ret = httpd_arg_find(url, "qos", tmp);
-	if (ret > 0)
+	ret = httpd_arg_find(req, "qos", &tmp);
+	if (ret == 2)
 		state.cfg.mqtt_qos = atoi(tmp);
 	
-	ret = httpd_arg_find(url, "on_val", tmp);
-	if (ret > 0)
+	ret = httpd_arg_find(req, "on_val", &tmp);
+	if (ret == 2)
 		strcpy(state.cfg.mqtt_on_value, tmp);
 
-	ret = httpd_arg_find(url, "off_val", tmp);
-	if (ret > 0)
+	ret = httpd_arg_find(req, "off_val", &tmp);
+	if (ret == 2)
 		strcpy(state.cfg.mqtt_off_value, tmp);
 	
-	sprintf(rsp, config_page_mqtt, HFEASY_VERSION_MAJOR, HFEASY_VERSION_MINOR,
+	httpd_snprintf(req, len, config_page_mqtt, HFEASY_VERSION_MAJOR, HFEASY_VERSION_MINOR,
 					state.cfg.mqtt_server_hostname, state.cfg.mqtt_server_port,
 					state.cfg.mqtt_server_user, state.cfg.mqtt_server_pass,
 					state.cfg.mqtt_topic, state.cfg.mqtt_full_topic, state.cfg.mqtt_qos,
 					state.cfg.mqtt_on_value, state.cfg.mqtt_off_value);
-
-	u_printf("page_size=%d\r\n", strlen(rsp));
+	return;
 }
 
 static const char *config_page_gpio =
@@ -470,14 +484,17 @@ static const char *config_page_gpio =
 	"</body></html>";
 
 
-static void USER_FUNC httpd_page_config_gpio(char *url, char *rsp)
+static void USER_FUNC httpd_page_config_gpio(httpd_request_t *req)
 	{
-	char tmp[50], f[10];
+	char *tmp, f[10];
 	int ret, i;
 	
+	int len = HTTPD_BUFFER_LEN;
+	len -= httpd_send_header(req, HTTP_HDR_OK, HTTP_MIME_HTML, 0, 1);
+
 	if (state.cfg.device == DEVICE_CUSTOM){
-		ret = httpd_arg_find(url, "hfmod", tmp);
-		if (ret > 0) {
+		ret = httpd_arg_find(req, "hfmod", &tmp);
+		if (ret == 2) {
 
 #ifdef __LPXX00__1
 			relay_deinit();
@@ -491,27 +508,27 @@ static void USER_FUNC httpd_page_config_gpio(char *url, char *rsp)
 		
 			for (i = 0; i < CONFIG_GPIO_MODULE; i++) {
 				sprintf(f, "f%d", i);
-				ret = httpd_arg_find(url, f, tmp);
-				if (ret > 0)
+				ret = httpd_arg_find(req, f, &tmp);
+				if (ret == 2)
 					state.cfg.gpio_config[i] = atoi(tmp);
 			}
 
 			state.cfg.gpio_config[CONFIG_GPIO_CONFIG] &= ~GPIO_INV_LED1;
-			ret = httpd_arg_find(url, "inv_led1", tmp);
-			if (ret > 0) {
+			ret = httpd_arg_find(req, "inv_led1", &tmp);
+			if (ret == 2) {
 				if (tmp[0] == '1')
 					state.cfg.gpio_config[CONFIG_GPIO_CONFIG] |= GPIO_INV_LED1;
 			}
 			state.cfg.gpio_config[CONFIG_GPIO_CONFIG] &= ~GPIO_INV_LED2;
-			ret = httpd_arg_find(url, "inv_led2", tmp);
-			if (ret > 0) {
+			ret = httpd_arg_find(req, "inv_led2", &tmp);
+			if (ret == 2) {
 				if (tmp[0] == '1')
 					state.cfg.gpio_config[CONFIG_GPIO_CONFIG] |= GPIO_INV_LED2;
 			}
 			
 			state.cfg.gpio_config[CONFIG_GPIO_CONFIG] &= ~GPIO_INV_RELAY;
-			ret = httpd_arg_find(url, "inv_relay", tmp);
-			if (ret > 0) {
+			ret = httpd_arg_find(req, "inv_relay", &tmp);
+			if (ret == 2) {
 				if (tmp[0] == '1')
 					state.cfg.gpio_config[CONFIG_GPIO_CONFIG] |= GPIO_INV_RELAY;
 			}
@@ -527,10 +544,10 @@ static void USER_FUNC httpd_page_config_gpio(char *url, char *rsp)
 		}
 
 	}
-	ret = httpd_arg_find(url, "gpio2", tmp);
+	ret = httpd_arg_find(req, "gpio2", &tmp);
 	if (ret > 0) {
-		ret = httpd_arg_find(url, "dt", tmp);
-		if (ret > 0) {
+		ret = httpd_arg_find(req, "dt", &tmp);
+		if (ret == 2) {
 			state.cfg.debounce_time = atoi(tmp);
 			if (state.cfg.debounce_time < 10)
 				state.cfg.debounce_time = 10;
@@ -538,8 +555,8 @@ static void USER_FUNC httpd_page_config_gpio(char *url, char *rsp)
 				state.cfg.debounce_time = 1000;
 		}
 		
-		ret = httpd_arg_find(url, "rt", tmp);
-		if (ret > 0) {
+		ret = httpd_arg_find(req, "rt", &tmp);
+		if (ret == 2) {
 			state.cfg.recovery_time = atoi(tmp);
 			if (state.cfg.recovery_time < 1000)
 				state.cfg.recovery_time = 1000;
@@ -547,15 +564,15 @@ static void USER_FUNC httpd_page_config_gpio(char *url, char *rsp)
 				state.cfg.recovery_time = 30000;
 		}
 		
-		ret = httpd_arg_find(url, "tc", tmp);
-		if (ret > 0) {
+		ret = httpd_arg_find(req, "tc", &tmp);
+		if (ret == 2) {
 			state.cfg.recovery_count = atoi(tmp);
 			if (state.cfg.recovery_count < 4)
 				state.cfg.recovery_count = 4;
 		}
 	}
 
-	sprintf(rsp, config_page_gpio, HFEASY_VERSION_MAJOR, HFEASY_VERSION_MINOR,
+	httpd_snprintf(req, len, config_page_gpio, HFEASY_VERSION_MAJOR, HFEASY_VERSION_MINOR,
 		
 		state.cfg.device == DEVICE_CUSTOM ? "" : "disabled",
 #if defined (__LPXX00__)
@@ -586,7 +603,6 @@ static void USER_FUNC httpd_page_config_gpio(char *url, char *rsp)
 		state.cfg.recovery_time,
 		state.cfg.recovery_count
 	);
-	log_printf(LOG_DEBUG, "httpd", "page_size=%d", strlen(rsp));
 }
 
 
@@ -641,12 +657,15 @@ static const char *status_page =
 
 const char *relay_change_src[] = { "HTTP", "MQTT", "TIMER", "SWITCH", "SWUP", "SWDOWN", "POWER ON" };
 
-static void USER_FUNC httpd_page_status(char *url, char *rsp)
+static void USER_FUNC httpd_page_status(httpd_request_t *req)
 {
 	char cd_off[25], cd_on[25], uptime[25];
 	char rr[100];
 	uint32_t i, h, m, s, now = hfsys_get_time() / 1000;
 	
+	int len = HTTPD_BUFFER_LEN;
+	len -= httpd_send_header(req, HTTP_HDR_OK, HTTP_MIME_HTML, 0, 1);
+
 	get_reset_reason(state.reset_reason, rr);
 	
 	if (state.cfg.countdown[0] != 0) {
@@ -690,7 +709,7 @@ static void USER_FUNC httpd_page_status(char *url, char *rsp)
 	i /= 24;
 	sprintf(uptime, "%d days %dh%dm%ds", (int)i, (int)h, (int)m, (int)s);
 	
-	sprintf(rsp, status_page, HFEASY_VERSION_MAJOR, HFEASY_VERSION_MINOR,
+	httpd_snprintf(req, len, status_page, HFEASY_VERSION_MAJOR, HFEASY_VERSION_MINOR,
 					HFEASY_VERSION_MAJOR, HFEASY_VERSION_MINOR,
 					state.reset_reason, rr, hfsys_get_memory(), uptime,
 					gpio_get_state(GPIO_SWITCH_PUSH) ? "High" : "Low",
@@ -700,30 +719,8 @@ static void USER_FUNC httpd_page_status(char *url, char *rsp)
 					cd_off, cd_on,
 					state.module_name,
 					state.mqtt_ready ? "Connected" : "Disconnected");
+	return;
 }
-
-/*
-void log_write(char *txt)
-{
-	char buf[100];
-	sprintf(buf, "%s\n", txt);
-	hfuflash_write(state.cfg.log_ptr, buf, strlen(buf));
-	state.cfg.log_ptr += strlen(buf);
-}
-
-void log_read(uint32_t line, char *txt)
-{
-	char buf[100];
-	uint32_t j, i = 0;
-	
-	do {
-		hfuflash_read(0, buf, 100);
-		for (j = 0; j < 100; j++) {
-			if (buf[j] == '\n')
-				i++;
-		}
-	} while (i != line);
-}*/
 
 
 static const char *log_page =
@@ -798,9 +795,11 @@ void USER_FUNC log_printf(int level, const char *module, const char *fmt, ...)
 }
 
 
-static void USER_FUNC httpd_page_log(char *url, char *rsp)
+static void USER_FUNC httpd_page_log(httpd_request_t *req)
 {
-	snprintf(rsp, HTTPD_MAX_PAGE_SIZE - 200, log_page, HFEASY_VERSION_MAJOR, HFEASY_VERSION_MINOR,
+	int len = HTTPD_BUFFER_LEN;
+	len -= httpd_send_header(req, HTTP_HDR_OK, HTTP_MIME_HTML, 0, 1);
+	httpd_snprintf(req, len, log_page, HFEASY_VERSION_MAJOR, HFEASY_VERSION_MINOR,
 					HFEASY_VERSION_MAJOR, HFEASY_VERSION_MINOR,
 					log_buf);
 }
@@ -1021,12 +1020,12 @@ void USER_FUNC config_init(void)
 	hfeasy_timer_create(HFTIMER_ID_RESET, 2000, false, reboot_timer_handler);
 	
 	/* register webpages */
-	httpd_add_page("/", httpd_page_main, NULL);
-	httpd_add_page("/config", httpd_page_config, NULL);
-	httpd_add_page("/config_mqtt", httpd_page_config_mqtt, NULL);
-	httpd_add_page("/config_gpio", httpd_page_config_gpio, NULL);
-	httpd_add_page("/status", httpd_page_status, NULL);
-	httpd_add_page("/log", httpd_page_log, NULL);
-	httpd_add_page("/save", httpd_page_save, NULL);
-	httpd_add_page("/at", httpd_page_at, NULL);
+	httpd_add_page("/", httpd_page_main);
+	httpd_add_page("/config", httpd_page_config);
+	httpd_add_page("/config_mqtt", httpd_page_config_mqtt);
+	httpd_add_page("/config_gpio", httpd_page_config_gpio);
+	httpd_add_page("/status", httpd_page_status);
+	httpd_add_page("/log", httpd_page_log);
+	httpd_add_page("/save", httpd_page_save);
+	httpd_add_page("/at", httpd_page_at);
 }

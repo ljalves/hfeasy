@@ -5,8 +5,6 @@ Export of the whole device configuration as a JSON document
 */
 
 #include "hfeasy.h"
-#include <stdarg.h>
-#include <stddef.h>
 
 /* tiny JSON writer on a bounded buffer */
 struct jw {
@@ -171,7 +169,7 @@ static const struct import_at import_ats[] = {
 	{ "WEBU", 1 },
 };
 
-static void USER_FUNC httpd_page_export(char *url, char *rsp)
+static void USER_FUNC httpd_page_export(httpd_request_t *req)
 {
 	struct hfeasy_state *state = config_get_state();
 	struct hfeasy_config *c = &state->cfg;
@@ -180,11 +178,14 @@ static void USER_FUNC httpd_page_export(char *url, char *rsp)
 	unsigned int i;
 	time_t now;
 	char dt[40];
+	int len = HTTPD_BUFFER_LEN;
 
-	w.buf = rsp;
+	len -= httpd_send_header(req, HTTP_HDR_OK, HTTP_MIME_JSON, 0, 1);
+
+	w.buf = req->wr_ptr;
 	w.len = 0;
-	w.max = HTTPD_MAX_PAGE_SIZE - 200;
-	rsp[0] = '\0';
+	w.max = len;
+	w.buf[0] = '\0';
 
 	cronbuf = hfeasy_malloc(TIMER_CRON_MAX);
 	if (cronbuf == NULL) {
@@ -265,6 +266,7 @@ static void USER_FUNC httpd_page_export(char *url, char *rsp)
 
 	jw_close(&w);
 
+	req->wr_ptr += w.len;
 	hfeasy_free(cronbuf);
 }
 
@@ -287,16 +289,18 @@ static const char *import_page =
 	"const P=String.fromCharCode(37),L=t=>o.textContent+=t+'\\n',E=v=>encodeURIComponent(v).split(P+'20').join('+').split(P+'3A').join(':').split(P+'2C').join(',');"\
 	"b.onclick=async()=>{try{o.textContent='';const F=f.files[0];if(!F)throw 'no file';const j=JSON.parse(await F.text());"\
 	"if(j.format!='hfeasy-config'||j.version_major!=1)throw 'not a HFeasy config';let ok=0,sk=0,er=0,c=0;"\
-	"const R=async(q,l)=>{if(q.length>900){er++;L(l+': too long');return}const r=(await(await fetch('/importset',{method:'POST',body:q})).text()).trim();if(r=='ok')ok++;else if(r=='skip')sk++;else{er++;L(l+': '+r)}if(l==l.toUpperCase())L(l+': '+r);s.textContent=++c+'/'+N};"\
+	"const R=async(q,l)=>{if(q.length>900){er++;L(l+': too long');return}const r=(await(await fetch('/importset',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:q})).text()).trim();if(r=='ok')ok++;else if(r=='skip')sk++;else{er++;L(l+': '+r)}if(l==l.toUpperCase())L(l+': '+r);s.textContent=++c+'/'+N};"\
 	"const h=j.hfeasy||{},a=j.at||{},N=Object.keys(h).length+Object.keys(a).length;s.textContent='importing, please wait (about 1s per setting)...';"\
 	"for(const k in h)await R('h='+k+'&v='+E(h[k]),k);"\
 	"for(const k in a)if(a[k]!=='')await R('a='+k+'&net='+(n.checked?1:0)+'&v='+E(a[k]),k);"\
 	"L('DONE: '+ok+' applied, '+sk+' skipped, '+er+' error(s). Network settings apply after the restart.');s.innerHTML='<a href=\"/save?save\">Save to flash and restart</a>'}catch(e){L('error: '+e)}}"\
 	"</script></body></html>";
 
-static void USER_FUNC httpd_page_import(char *url, char *rsp)
+static void USER_FUNC httpd_page_import(httpd_request_t *req)
 {
-	snprintf(rsp, HTTPD_MAX_PAGE_SIZE - 200, "%s", import_page);
+	int len = HTTPD_BUFFER_LEN;
+	len -= httpd_send_header(req, HTTP_HDR_OK, HTTP_MIME_HTML, 0, 1);
+	httpd_snprintf(req, len, "%s", import_page);
 }
 
 static int USER_FUNC import_gpio(struct hfeasy_config *c, const char *v)
@@ -317,23 +321,25 @@ static int USER_FUNC import_gpio(struct hfeasy_config *c, const char *v)
 	return 1;
 }
 
-static void USER_FUNC httpd_page_importset(char *url, char *rsp)
+static void USER_FUNC httpd_page_importset(httpd_request_t *req)
 {
 	struct hfeasy_state *state = config_get_state();
-	char v[TIMER_CRON_MAX + 4];
-	char key[40], net[4];
+	char *key, *net;
+	char *v;
+	char empty_val[] = "";
 	unsigned int i;
+	int len = HTTPD_BUFFER_LEN;
 
-	strcpy(rsp, "error: bad request");
-	v[0] = '\0';
-	if (httpd_arg_find(url, "v", v) == 0)
-		v[0] = '\0';
+	len -= httpd_send_header(req, HTTP_HDR_OK, HTTP_MIME_HTML, 0, 1);
 
-	if (httpd_arg_find(url, "h", key) == 1) {
+	if (httpd_arg_find(req, "v", &v) != 2)
+		v = empty_val;
+
+	if (httpd_arg_find(req, "h", &key) == 2) {
 		char *base;
 
 		if (strcmp(key, "gpio_config") == 0) {
-			strcpy(rsp, import_gpio(&state->cfg, v) ? "ok" : "error: bad gpio_config");
+			httpd_snprintf(req, len, "%s", import_gpio(&state->cfg, v) ? "ok" : "error: bad gpio_config");
 			return;
 		}
 		for (i = 0; i < sizeof(import_fields) / sizeof(import_fields[0]); i++) {
@@ -362,7 +368,7 @@ static void USER_FUNC httpd_page_importset(char *url, char *rsp)
 				break;
 			case F_INT:
 				if (strcmp(key, "device") == 0 && (atoi(v) < 0 || atoi(v) >= DEVICE_END)) {
-					strcpy(rsp, "error: unknown device type");
+					httpd_snprintf(req, len, "%s", "error: unknown device type");
 					return;
 				}
 				*(int *) base = atoi(v);
@@ -371,16 +377,16 @@ static void USER_FUNC httpd_page_importset(char *url, char *rsp)
 				*(time_t *) base = (time_t) atol(v);
 				break;
 			}
-			strcpy(rsp, "ok");
+			httpd_snprintf(req, len, "%s", "ok");
 			return;
 		}
-		strcpy(rsp, "error: unknown key");
+		httpd_snprintf(req, len, "%s", "error: unknown key");
 		return;
 	}
 
-	if (httpd_arg_find(url, "a", key) == 1) {
+	if (httpd_arg_find(req, "a", &key) == 2) {
 		char cmd[150], ans[100];
-		int allow_net = (httpd_arg_find(url, "net", net) == 1 && net[0] == '1');
+		int allow_net = (httpd_arg_find(req, "net", &net) == 2 && net[0] == '1');
 
 		for (i = 0; i < sizeof(import_ats) / sizeof(import_ats[0]); i++) {
 			const char *p;
@@ -388,12 +394,12 @@ static void USER_FUNC httpd_page_importset(char *url, char *rsp)
 			if (strcmp(key, import_ats[i].name) != 0)
 				continue;
 			if (import_ats[i].net && !allow_net) {
-				strcpy(rsp, "skip");
+				httpd_snprintf(req, len, "%s", "skip");
 				return;
 			}
 			for (p = v; *p != '\0'; p++) {
 				if ((unsigned char) *p < 0x20) {
-					strcpy(rsp, "error: bad character");
+					httpd_snprintf(req, len, "%s", "error: bad character");
 					return;
 				}
 			}
@@ -402,16 +408,18 @@ static void USER_FUNC httpd_page_importset(char *url, char *rsp)
 			hfat_send_cmd(cmd, strlen(cmd) + 1, ans, sizeof(ans) - 1);
 			log_printf(LOG_DEBUG, "export", "import AT+%s: %s", key, ans);
 			if (strncmp(ans, "+ok", 3) == 0) {
-				strcpy(rsp, "ok");
+				httpd_snprintf(req, len, "%s", "ok");
 			} else {
 				ans[30] = '\0';
-				snprintf(rsp, 64, "error: module answered '%s'", ans);
+				httpd_snprintf(req, len, "error: module answered '%s'", ans);
 			}
 			return;
 		}
-		strcpy(rsp, "error: unknown AT setting");
+		httpd_snprintf(req, len, "%s", "error: unknown AT setting");
 		return;
 	}
+
+	httpd_snprintf(req, len, "error: bad request");
 }
 
 /* ------------------------------------------------------------------------
@@ -440,10 +448,11 @@ static const char *webexport_page =
 	"a.download='hfeasy-webpage_'+d.getFullYear()+q(d.getMonth()+1)+q(d.getDate())+'-'+q(d.getHours())+q(d.getMinutes())+q(d.getSeconds())+'.zip';a.click()}catch(e){s.textContent='error: '+e}}"\
 	"</script></body></html>";
 
-static void USER_FUNC b64_encode(const uint8_t *in, int len, char *out)
+static size_t USER_FUNC b64_encode(const uint8_t *in, int len, char *out)
 {
 	static const char t[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 	int i;
+	char *start = out;
 
 	for (i = 0; i < len; i += 3) {
 		uint32_t v = in[i] << 16;
@@ -457,15 +466,19 @@ static void USER_FUNC b64_encode(const uint8_t *in, int len, char *out)
 		*out++ = (i + 2 < len) ? t[v & 63] : '=';
 	}
 	*out = '\0';
+	return out - start;
 }
 
-static void USER_FUNC httpd_page_webexport(char *url, char *rsp)
+static void USER_FUNC httpd_page_webexport(httpd_request_t *req)
 {
-	char tmp[16];
-	int total = WEB_ADDRESS_END - WEB_ADDRESS, off, n, hdr;
+	char *tmp;
+	int total = WEB_ADDRESS_END - WEB_ADDRESS, off, n;
+	int len = HTTPD_BUFFER_LEN;
 
-	if (httpd_arg_find(url, "o", tmp) != 1) {
-		snprintf(rsp, HTTPD_MAX_PAGE_SIZE - 200, "%s", webexport_page);
+	len -= httpd_send_header(req, HTTP_HDR_OK, HTTP_MIME_HTML, 0, 1);
+
+	if (httpd_arg_find(req, "o", &tmp) != 2) {
+		httpd_snprintf(req, len, "%s", webexport_page);
 		return;
 	}
 
@@ -475,14 +488,15 @@ static void USER_FUNC httpd_page_webexport(char *url, char *rsp)
 		n = WEBEXP_CHUNK;
 	if (off < 0 || n < 0)
 		n = 0;
-	hdr = sprintf(rsp, "%d ", total);
+	len -= httpd_snprintf(req, len, "%d ", total);
 	/* the flash is memory mapped (XIP) */
-	b64_encode((const uint8_t *) (WEB_ADDRESS + off), n, rsp + hdr);
+	req->wr_ptr += b64_encode((const uint8_t *) (WEB_ADDRESS + off), n, req->wr_ptr);
 }
+
 void USER_FUNC export_init(void)
 {
-	httpd_add_page("/export", httpd_page_export, "plain");
-	httpd_add_page("/import", httpd_page_import, NULL);
-	httpd_add_page("/importset", httpd_page_importset, "plain");
-	httpd_add_page("/webexport", httpd_page_webexport, NULL);
+	httpd_add_page("/export", httpd_page_export);
+	httpd_add_page("/import", httpd_page_import);
+	httpd_add_page("/importset", httpd_page_importset);
+	httpd_add_page("/webexport", httpd_page_webexport);
 }

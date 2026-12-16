@@ -60,12 +60,13 @@ static int read_wifi_at_command(const char *name, char *cmd, char *ans, int ans_
 	return 0;
 }
 
-static int parse_wifi_option(char *url, char *name, char *scratch, int max, int *value)
+static int parse_wifi_option(httpd_request_t *req, char *name, int max, int *value)
 {
+	char *scratch;
 	char *end;
 	long parsed;
 
-	if (httpd_arg_find(url, name, scratch) != 1 || scratch[0] == '\0')
+	if (httpd_arg_find(req, name, &scratch) != 2 || scratch[0] == '\0')
 		return -1;
 
 	parsed = strtol(scratch, &end, 10);
@@ -148,9 +149,9 @@ static const char *config_page_wifi =
 	"</table><input type=\"submit\" value=\"Apply\" name=\"apply\"></form>"\
 	"</body></html>";
 	
-static void USER_FUNC httpd_page_config_wifi(char *url, char *rsp)
+static void USER_FUNC httpd_page_config_wifi(httpd_request_t *req)
 {
-	char *tmp, *ans;
+	char *tmp, *ans, *cmd;
 	char *words[5] = {NULL};
 	int ret;
 	int client_config_ok = 1;
@@ -159,14 +160,17 @@ static void USER_FUNC httpd_page_config_wifi(char *url, char *rsp)
 	char ap_mode[16] = "11BGN", ap_channel[8] = "AUTO";
 	const char *status = "";
 	int ap_params_ok = 0;
+
+	int len = HTTPD_BUFFER_LEN;
+	len -= httpd_send_header(req, HTTP_HDR_OK, HTTP_MIME_HTML, 0, 1);
 	
-	tmp = hfeasy_malloc(HTTPD_URL_LEN + 350);
-	if (tmp == NULL) {
+	ans = hfeasy_malloc(500);
+	if (ans == NULL) {
 		log_printf(LOG_ERROR, "network", "tmp@httpd_page_config_wifi malloc fail");
 		return;
 	}
-	ans = tmp + HTTPD_URL_LEN;
-	ssid = ans + 150;
+	cmd = ans + 150;
+	ssid = cmd + 150;
 	pass = ssid + 33;
 	ap_ssid = pass + 65;
 	ap_pass = ap_ssid + 33;
@@ -176,41 +180,41 @@ static void USER_FUNC httpd_page_config_wifi(char *url, char *rsp)
 	strcpy(ap_ssid, "");
 	strcpy(ap_pass, "");
 	
-	ret = httpd_arg_find(url, "apply", tmp);
+	ret = httpd_arg_find(req, "apply", &tmp);
 	if (ret > 0) {
 
-		if (parse_wifi_option(url, "wmode", tmp, 2, &wmode) != 0 ||
-			parse_wifi_option(url, "staauth", tmp, 2, &auth) != 0 ||
-			parse_wifi_option(url, "staenc", tmp, 2, &enc) != 0 ||
-			parse_wifi_option(url, "apauth", tmp, 2, &ap_auth) != 0 ||
-			parse_wifi_option(url, "apenc", tmp, 2, &ap_enc) != 0) {
+		if (parse_wifi_option(req, "wmode", 2, &wmode) != 0 ||
+			parse_wifi_option(req, "staauth", 2, &auth) != 0 ||
+			parse_wifi_option(req, "staenc", 2, &enc) != 0 ||
+			parse_wifi_option(req, "apauth", 2, &ap_auth) != 0 ||
+			parse_wifi_option(req, "apenc", 2, &ap_enc) != 0) {
 			status = "Invalid WiFi settings; no AT commands were sent.";
 			goto render_page;
 		}
 
-		ret = httpd_arg_find(url, "stassid", tmp);
-		if (ret != 1 || strlen(tmp) > 32 || !valid_wifi_at_value(tmp)) {
+		ret = httpd_arg_find(req, "stassid", &tmp);
+		if (ret != 2 || strlen(tmp) > 32 || !valid_wifi_at_value(tmp)) {
 			status = "Client SSID must be at most 32 characters and contain no control characters or commas.";
 			goto render_page;
 		}
 		strcpy(ssid, tmp);
 
-		ret = httpd_arg_find(url, "stapass", tmp);
-		if (ret != 1 || strlen(tmp) > 64 || !valid_wifi_at_value(tmp)) {
+		ret = httpd_arg_find(req, "stapass", &tmp);
+		if (ret != 2 || strlen(tmp) > 64 || !valid_wifi_at_value(tmp)) {
 			status = "Client password must be at most 64 characters and contain no control characters or commas.";
 			goto render_page;
 		}
 		strcpy(pass, tmp);
 
-		ret = httpd_arg_find(url, "apssid", tmp);
-		if (ret != 1 || strlen(tmp) == 0 || strlen(tmp) > 32 || !valid_wifi_at_value(tmp)) {
+		ret = httpd_arg_find(req, "apssid", &tmp);
+		if (ret != 2 || strlen(tmp) == 0 || strlen(tmp) > 32 || !valid_wifi_at_value(tmp)) {
 			status = "AP SSID must be 1-32 characters with no control characters or commas.";
 			goto render_page;
 		}
 		strcpy(ap_ssid, tmp);
 
-		ret = httpd_arg_find(url, "appass", tmp);
-		if (ret != 1 || strlen(tmp) > 64 || !valid_wifi_at_value(tmp)) {
+		ret = httpd_arg_find(req, "appass", &tmp);
+		if (ret != 2 || strlen(tmp) > 64 || !valid_wifi_at_value(tmp)) {
 			status = "AP password must be at most 64 characters and contain no control characters or commas.";
 			goto render_page;
 		}
@@ -223,15 +227,15 @@ static void USER_FUNC httpd_page_config_wifi(char *url, char *rsp)
 			goto render_page;
 		}
 
-		sprintf(tmp, "AT+WSSSID=%s\r\n", ssid);
-		if (send_wifi_at_command("AT+WSSSID", tmp, ans, 150) != 0) {
+		sprintf(cmd, "AT+WSSSID=%s\r\n", ssid);
+		if (send_wifi_at_command("AT+WSSSID", cmd, ans, 150) != 0) {
 			client_config_ok = 0;
 			status = "Client SSID was rejected; client mode was not changed.";
 		} else {
-			sprintf(tmp, "AT+WSKEY=%s,%s,%s\r\n",
+			sprintf(cmd, "AT+WSKEY=%s,%s,%s\r\n",
 					auth == 0 ? "OPEN" : (auth == 1 ? "WPAPSK" : "WPA2PSK"),
 					enc == 0 ? "NONE" : (enc == 1 ? "TKIP" : "AES"), pass);
-			if (send_wifi_at_command("AT+WSKEY", tmp, ans, 150) != 0) {
+			if (send_wifi_at_command("AT+WSKEY", cmd, ans, 150) != 0) {
 				client_config_ok = 0;
 				status = "Client security settings were rejected; client mode was not changed.";
 			}
@@ -247,27 +251,27 @@ static void USER_FUNC httpd_page_config_wifi(char *url, char *rsp)
 			log_printf(LOG_ERROR, "network", "unable to read AP mode/channel; skipping AP SSID update");
 		}
 		if (ap_params_ok) {
-			sprintf(tmp, "AT+WAP=%s,%s,%s\r\n", ap_mode, ap_ssid, ap_channel);
-			if (send_wifi_at_command("AT+WAP", tmp, ans, 150) != 0 && status[0] == '\0')
+			sprintf(cmd, "AT+WAP=%s,%s,%s\r\n", ap_mode, ap_ssid, ap_channel);
+			if (send_wifi_at_command("AT+WAP", cmd, ans, 150) != 0 && status[0] == '\0')
 				status = "AP settings were rejected.";
 		} else if (status[0] == '\0') {
 			status = "Could not read the AP mode/channel; AP SSID was not changed.";
 		}
 
 		if (ap_auth == 0)
-			strcpy(tmp, "AT+WAKEY=OPEN,NONE\r\n");
+			strcpy(cmd, "AT+WAKEY=OPEN,NONE\r\n");
 		else
-			sprintf(tmp, "AT+WAKEY=%s,%s,%s\r\n",
+			sprintf(cmd, "AT+WAKEY=%s,%s,%s\r\n",
 					ap_auth == 1 ? "WPAPSK" : "WPA2PSK",
 					ap_enc == 1 ? "TKIP" : (ap_enc == 2 ? "AES" : "NONE"),
 					ap_pass);
-		if (send_wifi_at_command("AT+WAKEY", tmp, ans, 150) != 0 && status[0] == '\0')
+		if (send_wifi_at_command("AT+WAKEY", cmd, ans, 150) != 0 && status[0] == '\0')
 			status = "AP security settings were rejected.";
 
 		if (client_config_ok || wmode == 0) {
-			sprintf(tmp, "AT+WMODE=%s\r\n",
+			sprintf(cmd, "AT+WMODE=%s\r\n",
 					wmode == 0 ? "AP" : (wmode == 1 ? "STA" : "APSTA"));
-			if (send_wifi_at_command("AT+WMODE", tmp, ans, 150) != 0)
+			if (send_wifi_at_command("AT+WMODE", cmd, ans, 150) != 0)
 				status = "Wi-Fi mode change was rejected.";
 		} else {
 			log_printf(LOG_ERROR, "network", "not changing Wi-Fi mode after client config failure");
@@ -348,7 +352,7 @@ static void USER_FUNC httpd_page_config_wifi(char *url, char *rsp)
 	}
 	
 render_page:
-	sprintf(rsp, config_page_wifi, HFEASY_VERSION_MAJOR, HFEASY_VERSION_MINOR,
+	httpd_snprintf(req, len, config_page_wifi, HFEASY_VERSION_MAJOR, HFEASY_VERSION_MINOR,
 					status,
 					wmode == 0 ? "selected" : "",
 					wmode == 1 ? "selected" : "",
@@ -369,9 +373,8 @@ render_page:
 					ap_enc == 1 ? "selected" : "",
 					ap_enc == 2 ? "selected" : "",
 					ap_pass);
-
-	log_printf(LOG_DEBUG, "httpd", "page_size=%d", strlen(rsp));
 	hfeasy_free(tmp);
+	return;
 }
 
 static const char *config_page_network =
@@ -402,19 +405,21 @@ static const char *config_page_network =
 	"</script>"\
 	"</body></html>";
 
-static void USER_FUNC httpd_page_config_network(char *url, char *rsp)
+static void USER_FUNC httpd_page_config_network(httpd_request_t *req)
 {
 	char *tmp, *ans;
 	char *words[6] = {NULL};
 	char dhcp = 0, *ip, *mask, *gw, *dns;
 	int ret;
+
+	int len = HTTPD_BUFFER_LEN;
+	len -= httpd_send_header(req, HTTP_HDR_OK, HTTP_MIME_HTML, 0, 1);
 	
-	tmp = hfeasy_malloc(300 + 20 * 4);
-	if (tmp == NULL) {
-		log_printf(LOG_ERROR, "network", "tmp@httpd_page_config_network malloc fail");
+	ans = hfeasy_malloc(150 + 20 * 4);
+	if (ans == NULL) {
+		log_printf(LOG_ERROR, "network", "ans@httpd_page_config_network malloc fail");
 		return;
 	}
-	ans = tmp + 150;
 	ip = ans + 150;
 	mask = ip + 20;
 	gw = mask + 20;
@@ -425,31 +430,31 @@ static void USER_FUNC httpd_page_config_network(char *url, char *rsp)
 	strcpy(gw, "");
 	strcpy(dns, "");
 
-	ret = httpd_arg_find(url, "apply", tmp);
+	ret = httpd_arg_find(req, "apply", &tmp);
 	if (ret > 0) {
-		ret = httpd_arg_find(url, "dhcp", tmp);
+		ret = httpd_arg_find(req, "dhcp", &tmp);
 		if (ret > 0) {
 			dhcp = 1;
 			hfat_send_cmd("AT+WANN=DHCP\r\n", sizeof("AT+WANN=DHCP\r\n"), ans, 64);
 		} else {
-			ret = httpd_arg_find(url, "ip", tmp);
-			if (ret > 0)
+			ret = httpd_arg_find(req, "ip", &tmp);
+			if (ret == 2)
 				strcpy(ip, tmp);
 			
-			ret = httpd_arg_find(url, "mask", tmp);
-			if (ret > 0)
+			ret = httpd_arg_find(req, "mask", &tmp);
+			if (ret == 2)
 				strcpy(mask, tmp);
 
-			ret = httpd_arg_find(url, "gw", tmp);
-			if (ret > 0)
+			ret = httpd_arg_find(req, "gw", &tmp);
+			if (ret == 2)
 				strcpy(gw, tmp);
 
 			sprintf(tmp, "AT+WANN=static,%s,%s,%s\r\n", ip, mask, gw);
 			hfat_send_cmd(tmp, sizeof(tmp), ans, 150);
 
 			/* set dns */
-			ret = httpd_arg_find(url, "dns", tmp);
-			if (ret > 0)
+			ret = httpd_arg_find(req, "dns", &tmp);
+			if (ret == 2)
 				strcpy(dns, tmp);
 			sprintf(tmp, "AT+WSDNS=%s\r\n", dns);
 			hfat_send_cmd(tmp, sizeof(tmp), ans, 150);
@@ -474,9 +479,10 @@ static void USER_FUNC httpd_page_config_network(char *url, char *rsp)
 		}
 	} 
 	
-	sprintf(rsp, config_page_network, HFEASY_VERSION_MAJOR, HFEASY_VERSION_MINOR,
+	httpd_snprintf(req, len, config_page_network, HFEASY_VERSION_MAJOR, HFEASY_VERSION_MINOR,
 					dhcp ? "checked": "", ip, mask, gw, dns);
-	hfeasy_free(tmp);
+	hfeasy_free(ans);
+	return;
 }
 
 static void USER_FUNC wifi_monitor_tmr(hftimer_handle_t timer)
@@ -560,6 +566,6 @@ void USER_FUNC network_init(void)
 	while (!hfnet_wifi_is_active())
 		msleep(100);
 
-	httpd_add_page("/config_network", httpd_page_config_network, NULL);
-	httpd_add_page("/config_wifi", httpd_page_config_wifi, NULL);
+	httpd_add_page("/config_network", httpd_page_config_network);
+	httpd_add_page("/config_wifi", httpd_page_config_wifi);
 }

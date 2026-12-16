@@ -6,6 +6,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <stdint.h>
+#include <stddef.h>
+#include <stdarg.h>
 #include <time.h>
 #include <ctype.h>
 #include <errno.h>
@@ -27,9 +29,8 @@
 #include "upgrade.h"
 #include "process.h"
 
-
 #define HFEASY_VERSION_MAJOR	1
-#define HFEASY_VERSION_MINOR	2
+#define HFEASY_VERSION_MINOR	3
 
 
 
@@ -42,7 +43,7 @@ enum {
 	LOG_DEBUG
 };
 
-#define HFEASY_LOG_LEVEL LOG_WARN
-#undef HFEASY_LOG_UART
+#define HFEASY_LOG_LEVEL LOG_INFO
+//#define HFEASY_LOG_UART
 
 #endif
