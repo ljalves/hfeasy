@@ -264,7 +264,7 @@ int USER_FUNC fw_update_write(const uint8_t *data, int len)
         return -1;
 
     if (!s_hdr_checked) {
-        if (len < FW_HDR_LEN) {
+        if (len < (int)FW_HDR_LEN) {
             s_fw_reject_reason = "error receiving first data chunch";
             return -1;
         }
