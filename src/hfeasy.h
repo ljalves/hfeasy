@@ -28,6 +28,8 @@
 #include "mm.h"
 #include "upgrade.h"
 #include "process.h"
+#include "hfflash.h"
+#include "webfs.h"
 
 #define HFEASY_VERSION_MAJOR	1
 #define HFEASY_VERSION_MINOR	3

@@ -9,25 +9,12 @@
 #define HTTPD_RECV_TIMEOUT 		3000
 #define HTTPD_CONNECT_TIMEOUT 	1000
 #define HTTPD_SEND_TIMEOUT 		5000
+#define HTTPD_FILE_CHUNK      	1024
+#define HTTPD_STATIC_MAX_AGE  	3600
 
 static struct httpd_page httpd_pages[HTTPD_MAX_PAGES] = {
 	{ .url = NULL },
 };
-
-static const char *auth_page =
-	"HTTP/1.0 401 Unauthorized\r\n"\
-	"Server: HTTPD\r\n"\
-	"Date: Thu, 01 Jan 1970 00:20:05 GMT\r\n"\
-	"WWW-Authenticate: Basic realm=\"USER LOGIN\"\r\n"\
-	"Pragma: no-cache\r\n"\
-	"Cache-Control: no-cache\r\n"\
-	"Content-Type: text/html\r\n"\
-	"Connection: close\r\n\r\n"\
-	"<HTML><HEAD><TITLE>401 Unauthorized</TITLE></HEAD>"\
-	"<BODY><H4>401 Unauthorized</H4>"\
-	"Authorization required."\
-	"</BODY></HTML>";
-
 
 static const char *httpd_status_text(int code)
 {
@@ -58,10 +45,31 @@ const char *httpd_get_mime_type(int mime)
 		case HTTP_MIME_TEXT: return "text/plain";
 		case HTTP_MIME_FORM_URLENCODED: return "application/x-www-form-urlencoded";
 		case HTTP_MIME_FORM_MULTIPART: return "multipart/form-data";
+		case HTTP_MIME_PNG: return "image/png";
+		case HTTP_MIME_JPG: return "image/jpeg";
+		case HTTP_MIME_JPEG: return "image/jpeg";
+		case HTTP_MIME_GIF: return "image/gif";
+		case HTTP_MIME_SVG: return "image/svg+xml";
+		case HTTP_MIME_ICO: return "image/x-icon";
 		case HTTP_MIME_NONE: return "";
 		default: return "application/octet-stream";
 	}
 }
+
+static const struct { const char *ext; const int mime; } http_mime_tbl[] = {
+	{ "html", HTTP_MIME_HTML },
+	{ "htm",  HTTP_MIME_HTML },
+	{ "css",  HTTP_MIME_CSS },
+	{ "js",   HTTP_MIME_JS },
+	{ "json", HTTP_MIME_JSON },
+	{ "txt",  HTTP_MIME_TEXT },
+	{ "png",  HTTP_MIME_PNG },
+	{ "jpg",  HTTP_MIME_JPG },
+	{ "jpeg", HTTP_MIME_JPEG },
+	{ "gif",  HTTP_MIME_GIF },
+	{ "svg",  HTTP_MIME_SVG },
+	{ "ico",  HTTP_MIME_ICO },
+};
 
 static int hex_val(char c)
 {
@@ -136,11 +144,13 @@ char *httpd_header_get_field(char *header, const char *field)
 
 static void http_req_init(httpd_request_t *req, int fd, char *buffer, size_t len)
 {
+	struct hfeasy_state *s = config_get_state();
 	memset(req, 0, sizeof(*req));
 	req->socket_fd = fd;
 	req->buffer    = buffer;
 	req->wr_ptr    = buffer;
-	req->buf_len   = len;
+	req->buf_size  = len;
+	req->reply_flags = s->cfg.httpd_settings & HTTPD_CORS ? HTTPD_REQ_CORS : 0;
 }
 
 /* Returns total request length (headers + body), or:
@@ -200,36 +210,51 @@ static int http_find_mime_type(char *data)
 	return HTTP_MIME_OCTET_STREAM;
 }
 
-int httpd_snprintf(httpd_request_t *req, size_t max_len,const char *fmt, ...)
+static int http_mime_from_name(const char *name)
+{
+	const char *dot = strrchr(name, '.');
+	size_t i;
+
+	if (dot != NULL)
+		for (i = 0; i < sizeof(http_mime_tbl) / sizeof(http_mime_tbl[0]); i++)
+			if (strcasecmp(dot + 1, http_mime_tbl[i].ext) == 0)
+				return http_mime_tbl[i].mime;
+	return HTTP_MIME_OCTET_STREAM;
+}
+
+void httpd_printf(httpd_request_t *req, const char *fmt, ...)
 {
 	va_list args;
-	size_t avail;
+	size_t buf_avail = req->buf_size - (req->wr_ptr - req->buffer);
 	int r;
 
-	avail = (size_t)(req->buffer + req->buf_len - req->wr_ptr);
-	if (max_len > avail)
-		max_len = avail;
-	if (max_len == 0)
-		return 0;
+	if (buf_avail <= 1) {
+		req->truncated = 1;
+		return;
+	}
 
 	va_start(args, fmt);
-	r = vsnprintf(req->wr_ptr, max_len, fmt, args);
+	r = vsnprintf(req->wr_ptr, buf_avail, fmt, args);
 	va_end(args);
 
 	if (r < 0) {
 		req->wr_ptr[0] = '\0';
-		return 0;
+		return;
 	}
-	if ((size_t)r >= max_len) {
-		r = (int)(max_len - 1);
-		req->truncated = 1;          /* optional: lets the caller detect it */
+	if ((size_t)r >= buf_avail) {
+		r = (int)(buf_avail - 1);
+		req->truncated = 1;
 	}
 	req->wr_ptr += r;
-	return r;
+	return;
 }
 
-static int httpd_write_all(int fd, const char *buf, size_t len)
+static int httpd_write_all(httpd_request_t *req)
 {
+	size_t len = req->wr_ptr - req->buffer;
+	char *buf = req->buffer;
+	int fd = req->socket_fd;
+
 	while (len > 0) {
 		fd_set fdW;
 		struct timeval tv;
@@ -256,144 +281,215 @@ static int httpd_write_all(int fd, const char *buf, size_t len)
 		buf += n;
 		len -= (size_t)n;
 	}
+	req->wr_ptr = req->buffer;
 	return 0;
 }
 
-size_t httpd_send_header(httpd_request_t *req, int code, int mime,
-				int content_len, int cache_off)
+static void httpd_write_header(httpd_request_t *req)
 {
 	struct hfeasy_state *state = config_get_state();
-	int len = HTTPD_BUFFER_LEN;
 
-	len -= httpd_snprintf(req, len,
-			"HTTP/1.1 %d %s\r\n"
+	httpd_printf(req, "HTTP/1.1 %d %s\r\n",
+			req->reply_code, httpd_status_text(req->reply_code));
+
+	if (req->reply_flags & HTTPD_REQ_AUTH)
+		httpd_printf(req,
+			"WWW-Authenticate: Basic realm=\"%s\"\r\n",
+			state->cfg.friendly_name);
+
+	httpd_printf(req,
 			"Content-Type: %s\r\n",
-			code,
-			httpd_status_text(code),
-			httpd_get_mime_type(mime));
+			httpd_get_mime_type(req->reply_mime_type));
 
-	if (content_len) {
-		len -= httpd_snprintf(req, len,
-			"Content-Length: %d\r\n", content_len);
+	if (req->content_len > 0) {
+		httpd_printf(req,
+			"Content-Length: %d\r\n", req->content_len);
 	}
 
-	if (state->cfg.httpd_settings & HTTPD_CORS) {
-		len -= httpd_snprintf(req, len,
+	if (req->reply_flags & HTTPD_REQ_CORS) {
+		httpd_printf(req,
 			"Access-Control-Allow-Origin: *\r\n");
 	}
 
-	if (cache_off) {
-		len -= httpd_snprintf(req, len,
+	if (req->cache_max_age > 0) {
+		httpd_printf(req,
+			"Cache-Control: max-age=%d\r\n", req->cache_max_age);
+	} else {
+		httpd_printf(req,
 			"Cache-Control: no-store\r\n");
 	}
 
-	httpd_snprintf(req, len,
+	if (req->reply_flags & HTTPD_REQ_XNOSNIFF)
+		httpd_printf(req,
+			"X-Content-Type-Options: nosniff\r\n");
+
+	httpd_printf(req,
 		"Connection: close\r\n\r\n");
 
-	return req->wr_ptr - req->buffer;
-}
-
-
-static void http_send_error(httpd_request_t *req, int code, const char *message)
-{
-	int len = HTTPD_BUFFER_LEN;
-	len -= httpd_send_header(req, code,
-				HTTP_MIME_TEXT,
-				strlen(message), 0);
-	len -= httpd_snprintf(req, len,
-					"%s", message);
-	if (req->wr_ptr - req->buffer > 0) {
-		if (httpd_write_all(req->socket_fd,
-							req->buffer, req->wr_ptr - req->buffer) < 0)
-			log_printf(LOG_ERROR, "httpd", "write failed");
-		req->wr_ptr = req->buffer;
-	}
 	return;
 }
 
-static void b64dec(char *src, char *dst)
+int httpd_set_header(httpd_request_t *req,
+		int code, int mime, uint8_t flags, int content_len, int cache_max_age)
 {
-  int i = 0;
-  char tmp[4];
-	char *p = src;
-
-	i = 0;
-	while ((*p != '\0') || (i != 0)) {
-		
-		if ((*p == '\0') || (*p == '='))
-			tmp[i] = 0;
-		else if (*p >= 'a')
-			tmp[i] = *p - 'a' + 26;
-		else if (*p >= 'A')
-			tmp[i] = *p - 'A';
-		else
-			tmp[i] = *p - '0' + 52;
-
-		if (i == 3) {
-			*dst++ = (tmp[0] << 2) | ((tmp[1] & 0x30) >> 4);
-      *dst++ = ((tmp[1] & 0xf) << 4) | ((tmp[2] & 0x3c) >> 2);
-      *dst++ = ((tmp[2] & 0x3) << 6) | tmp[3];
-			i = 0;
-		} else {
-			i++;
-		}
-		
-		if (*p != '\0')
-			p++;
-	}
-	*dst = '\0';
+	req->wr_ptr = req->buffer;
+	req->reply_code = code;
+	req->reply_mime_type = mime;
+	req->reply_flags |= flags;
+	req->content_len = content_len;
+	req->cache_max_age = cache_max_age;
+	httpd_write_header(req);
+	return req->truncated;
 }
 
-static int httpd_check_auth(char *buf, struct sockaddr_in *client)
+static void httpd_send_error(httpd_request_t *req, int code, const char *message)
 {
-	char *ans;
-	char *words[5] = {NULL};
+	httpd_set_header(req,
+		code,
+		HTTP_MIME_TEXT,
+		0,
+		strlen(message),
+		HTTPD_CACHE_OFF);
 
-	//static u32_t c;
-	char *p, *e;
-	char tmp[40];
-	int ret = 0;
-	
-	ans = hfeasy_malloc(100);
-	if (ans == NULL) {
-		log_printf(LOG_ERROR, "httpd", "ans@httpd_check_auth malloc failed");
-		return ret;
+	httpd_printf(req, "%s", message);
+	if (httpd_write_all(req) < 0)
+		log_printf(LOG_ERROR, "httpd", "write failed");
+}
+
+static void httpd_send_unauthorized(httpd_request_t *req)
+{
+	const char body[] = "Unauthorized\n";
+
+	httpd_set_header(req,
+		HTTP_HDR_UNAUTHORIZED,
+		HTTP_MIME_TEXT,
+		HTTPD_REQ_AUTH,
+		strlen(body),
+		HTTPD_CACHE_OFF);
+
+	httpd_printf(req, "%s", body);
+	httpd_write_all(req);
+}
+
+static int httpd_send_file(httpd_request_t *req, char *url)
+{
+	webfs_file_t wf;
+	char *name = url;
+	uint32_t pos = 0;
+	size_t chunk;
+	int n;
+
+	if (*name == '/')
+		name++;
+	if (*name == '\0')
+		name = "index.html";
+
+	if (webfs_open(name, &wf) != 0)
+		return -1;
+
+	httpd_set_header(req,
+		HTTP_HDR_OK,
+		http_mime_from_name(name),
+		HTTPD_REQ_XNOSNIFF,
+		(unsigned)wf.size,
+		HTTPD_CACHE_STATIC_MAX_AGE);
+
+	if (req->truncated || httpd_write_all(req) < 0)
+		return -2;
+
+	/* body */
+	chunk = req->buf_size < HTTPD_FILE_CHUNK ? req->buf_size : HTTPD_FILE_CHUNK;
+	while (pos < wf.size) {
+		n = webfs_read(&wf, pos, req->wr_ptr, (uint32_t)chunk);
+		if (n <= 0)
+			return -3;
+		req->wr_ptr += n;
+		if (httpd_write_all(req) < 0)
+			return -4;
+		pos += (uint32_t)n;
 	}
+	return 0;
+}
 
-	p = strstr(buf, "Authorization: Basic");
-	if (p == NULL)
-		return ret;
+static int b64_val(int c)
+{
+	if (c >= 'A' && c <= 'Z') return c - 'A';
+	if (c >= 'a' && c <= 'z') return c - 'a' + 26;
+	if (c >= '0' && c <= '9') return c - '0' + 52;
+	if (c == '+') return 62;
+	if (c == '/') return 63;
+	return -1;
+}
 
-/*
-	if (c == client->sin_addr.s_addr) {
-		state->is_http_auth = 1;
-		return;
-	}
-*/
-	p += 21;
-	e = strchr(p, '\r');
-	if (e != NULL)
-		*e = '\0';
-	e = strchr(p, '\n');
-	if (e != NULL)
-		*e = '\0';
+static int base64_decode(const char *in, size_t n, char *out, size_t cap)
+{
+	uint32_t acc = 0;
+	int bits = 0;
+	size_t i, w = 0;
 
-	b64dec(p, tmp);
-	
-	e = strchr(tmp, ':');
-	if (e == NULL)
-		return ret;
-	*e++ = '\0';
-	
-	strcpy(ans, "AT+WEBU");
-	if (at_cmd(ans, words, 3, 100)) {
-		if ((strcmp(tmp, words[1]) == 0) && (strcmp(e, words[2]) == 0)) {
-			//c = client->sin_addr.s_addr;
-			ret = 1;
+	while (n > 0 && in[n - 1] == '=')
+		n--;
+	for (i = 0; i < n; i++) {
+		int v = b64_val((unsigned char)in[i]);
+		if (v < 0)
+			return -1;
+		acc = (acc << 6) | (uint32_t)v;
+		bits += 6;
+		if (bits >= 8) {
+			bits -= 8;
+			if (w + 1 >= cap)
+				return -1;                 /* keep room for NUL */
+			out[w++] = (char)(acc >> bits);
+			acc &= (1u << bits) - 1u;
 		}
 	}
-	hfeasy_free(ans);
-	return ret;
+	out[w] = '\0';
+	return (int)w;
+}
+
+static int ct_equal(const char *a, const char *b)
+{
+	size_t la = strlen(a), lb = strlen(b), n = la > lb ? la : lb, i;
+	unsigned d = (unsigned)(la ^ lb);
+
+	for (i = 0; i < n; i++)
+		d |= (unsigned char)(i < la ? a[i] : 0) ^
+		     (unsigned char)(i < lb ? b[i] : 0);
+	return d == 0;
+}
+
+static int httpd_check_auth(char *buffer)
+{
+	struct hfeasy_state *state = config_get_state();
+	char cred[2 * HTTPD_AUTH_MAX + 2];
+	char *h, *colon;
+	int ok;
+
+	if (!(state->cfg.httpd_settings & HTTPD_AUTH))
+		return 1;
+
+	h = httpd_header_get_field(buffer, "Authorization");
+	if (h == NULL || strncasecmp(h, "Basic", 5) != 0 ||
+	    (h[5] != ' ' && h[5] != '\t'))
+		return 0;
+	h += 5;
+	while (*h == ' ' || *h == '\t')
+		h++;
+
+	if (base64_decode(h, strlen(h), cred, sizeof(cred)) < 0)
+		return -1;
+	colon = strchr(cred, ':');
+	if (colon == NULL) {
+		memset(cred, 0, sizeof(cred));
+		return -1;
+	}
+	*colon++ = '\0';
+
+	/* '&', not '&&': always run both compares */
+	ok = ct_equal(cred, state->cfg.httpd_user) &
+	     ct_equal(colon, state->cfg.httpd_pass);
+	memset(cred, 0, sizeof(cred));
+	return ok ? 1 : -1;
 }
 
 static int httpd_parse_args(httpd_request_t *req, char *query)
@@ -456,9 +552,8 @@ int httpd_arg_find(httpd_request_t *req, char *arg, char **val)
 	return 0;
 }
 
-
 int httpd_add_page(const char *url,
-		httpd_callback_t callback)
+		httpd_callback_t callback, int is_public)
 {
 	int i;
 	
@@ -473,6 +568,7 @@ int httpd_add_page(const char *url,
 	
 	httpd_pages[i].url = url;
 	httpd_pages[i].callback = callback;
+	httpd_pages[i].is_public = is_public;
 	log_printf(LOG_DEBUG, "httpd", "(%d) %s", i, (char*)url);
 	
 	return 0;
@@ -536,7 +632,7 @@ static int http_recv_data(int fd, char *buffer, int len, struct sockaddr_in *s)
 			if (request_len == -1) {
 				/* headers incomplete: reject embedded NULs, otherwise keep reading */
 				if (memchr(buffer + recvLen - tmpLen, '\0', tmpLen) != NULL) {
-					http_send_error(&req, HTTP_HDR_BAD_REQUEST,
+					httpd_send_error(&req, HTTP_HDR_BAD_REQUEST,
 								"Invalid request headers");
 					log_printf(LOG_ERROR, "httpd", "embedded NUL in request headers");
 					return -1;
@@ -544,17 +640,17 @@ static int http_recv_data(int fd, char *buffer, int len, struct sockaddr_in *s)
 				continue;
 			}
 			if (request_len == -2) {
-				http_send_error(&req, HTTP_HDR_BAD_REQUEST,
+				httpd_send_error(&req, HTTP_HDR_BAD_REQUEST,
 							"Invalid request headers");
 				return -1;
 			}
 			if (request_len == -3) {
-				http_send_error(&req, HTTP_HDR_LENGTH_REQUIRED,
+				httpd_send_error(&req, HTTP_HDR_LENGTH_REQUIRED,
 							"POST requires Content-Length");
 				return -1;
 			}
 			if (request_len >= len) {
-				http_send_error(&req, HTTP_HDR_PAYLOAD_TOO_LARGE,
+				httpd_send_error(&req, HTTP_HDR_PAYLOAD_TOO_LARGE,
 							"Request exceeds server buffer");
 				return -1;
 			}
@@ -564,7 +660,7 @@ static int http_recv_data(int fd, char *buffer, int len, struct sockaddr_in *s)
 	}
 
 	if (request_len < 0 || recvLen < request_len) {
-		http_send_error(&req, HTTP_HDR_BAD_REQUEST, "Incomplete request");
+		httpd_send_error(&req, HTTP_HDR_BAD_REQUEST, "Incomplete request");
 		log_printf(LOG_ERROR, "httpd",
 				"request incomplete (received %d bytes, expected %d)",
 				recvLen, request_len);
@@ -578,7 +674,7 @@ static int http_recv_data(int fd, char *buffer, int len, struct sockaddr_in *s)
 		size_t url_len, method_len, body_len = 0;
 
 		if (header_len > request_len) {
-			http_send_error(&req, HTTP_HDR_BAD_REQUEST, "Invalid request length");
+			httpd_send_error(&req, HTTP_HDR_BAD_REQUEST, "Invalid request length");
 			log_printf(LOG_ERROR, "httpd", "header_len %d > request_len %d",
 					header_len, request_len);
 			return -1;
@@ -595,13 +691,13 @@ static int http_recv_data(int fd, char *buffer, int len, struct sockaddr_in *s)
 #endif
 		eol = strstr(buffer, "\r\n");
 		if (eol == NULL) {                      /* should not happen, but be safe */
-			http_send_error(&req, HTTP_HDR_BAD_REQUEST, "Invalid request line");
+			httpd_send_error(&req, HTTP_HDR_BAD_REQUEST, "Invalid request line");
 			log_printf(LOG_ERROR, "httpd", "invalid request line");
 			return -1;
 		}
 		sp1 = memchr(buffer, ' ', (size_t)(eol - buffer));
 		if (sp1 == NULL) {
-			http_send_error(&req, HTTP_HDR_BAD_REQUEST, "Invalid request line");
+			httpd_send_error(&req, HTTP_HDR_BAD_REQUEST, "Invalid request line");
 			log_printf(LOG_ERROR, "httpd", "invalid request line");
 			return -1;
 		}
@@ -609,7 +705,7 @@ static int http_recv_data(int fd, char *buffer, int len, struct sockaddr_in *s)
 		sp1++;                                  /* start of URL */
 		sp2 = memchr(sp1, ' ', (size_t)(eol - sp1));
 		if (sp2 == NULL || sp2 == sp1 || *sp1 != '/') {
-			http_send_error(&req, HTTP_HDR_BAD_REQUEST, "Invalid request line");
+			httpd_send_error(&req, HTTP_HDR_BAD_REQUEST, "Invalid request line");
 			log_printf(LOG_ERROR, "httpd", "invalid request line");
 			return -1;
 		}
@@ -621,7 +717,7 @@ static int http_recv_data(int fd, char *buffer, int len, struct sockaddr_in *s)
 		else if (method_len == 4 && memcmp(buffer, "POST", 4) == 0)
 			req.method = HTTPD_METHOD_POST;
 		else {
-			http_send_error(&req, HTTP_HDR_METHOD_NOT_ALLOWED, "Method not allowed");
+			httpd_send_error(&req, HTTP_HDR_METHOD_NOT_ALLOWED, "Method not allowed");
 			log_printf(LOG_ERROR, "httpd", "method not allowed");
 			return -1;
 		}
@@ -632,7 +728,7 @@ static int http_recv_data(int fd, char *buffer, int len, struct sockaddr_in *s)
 			if (body_len > 0) {
 				body = hfeasy_malloc(body_len + 1);
 				if (body == NULL) {
-					http_send_error(&req, HTTP_HDR_INTERNAL_SERVER_ERROR,
+					httpd_send_error(&req, HTTP_HDR_INTERNAL_SERVER_ERROR,
 								"Memory allocation failed");
 					log_printf(LOG_ERROR, "httpd",
 								"memory allocation failed for request body");
@@ -648,7 +744,7 @@ static int http_recv_data(int fd, char *buffer, int len, struct sockaddr_in *s)
 		if (url == NULL) {
 			if (body != NULL)
 				hfeasy_free(body);
-			http_send_error(&req, HTTP_HDR_INTERNAL_SERVER_ERROR, "Memory allocation failed");
+			httpd_send_error(&req, HTTP_HDR_INTERNAL_SERVER_ERROR, "Memory allocation failed");
 			log_printf(LOG_ERROR, "httpd", "memory allocation failed for URL");
 			return -1;
 		}
@@ -671,7 +767,7 @@ static int http_recv_data(int fd, char *buffer, int len, struct sockaddr_in *s)
 		if (httpd_parse_args(&req, args) < 0 ||
 				(req.mime_type == HTTP_MIME_FORM_URLENCODED &&
 				httpd_parse_args(&req, body) < 0)) {
-			http_send_error(&req, HTTP_HDR_BAD_REQUEST, "Too many arguments");
+			httpd_send_error(&req, HTTP_HDR_BAD_REQUEST, "Too many arguments");
 			hfeasy_free(url);
 			if (body != NULL)
 				hfeasy_free(body);
@@ -680,17 +776,48 @@ static int http_recv_data(int fd, char *buffer, int len, struct sockaddr_in *s)
 		}
 
 		/* check for internal (in code) pages */
-		for (p = httpd_pages; p->url != NULL; p++) {
-			if (strcmp(p->url, url) == 0) {
+		for (p = httpd_pages; p->url != NULL; p++)
+			if (strcmp(p->url, url) == 0)
+				break;
+
+		if (p->url != NULL) {
+			int ar = p->is_public ? 1 : httpd_check_auth(buffer);
+			if (ar <= 0) {
+				httpd_send_unauthorized(&req);
+				if (ar < 0)
+					sleep(1);
+			} else {
 				req.url = p->url;
 				p->callback(&req);
-				if (req.wr_ptr - req.buffer > 0) {
-					if (httpd_write_all(fd, req.buffer,
-										(size_t)(req.wr_ptr - req.buffer)) < 0)
-						log_printf(LOG_ERROR, "httpd", "write failed");
-					req.wr_ptr = req.buffer;
+				if (httpd_write_all(&req) < 0)
+					log_printf(LOG_ERROR, "httpd", "write failed");
+			}
+		} else {
+			int ar = httpd_check_auth(buffer);
+			if (ar <= 0) {
+				httpd_send_unauthorized(&req);
+				if (ar < 0)
+					msleep(1000);
+			} else {
+				int ret = httpd_send_file(&req, url);
+				switch (ret) {
+					case -1:
+						log_printf(LOG_ERROR, "httpd", "file not found: %s", url);
+						httpd_send_error(&req, HTTP_HDR_NOT_FOUND, "Not found");
+						break;
+					case -2:
+						log_printf(LOG_ERROR, "httpd", "header truncated: %s", url);
+						break;
+					case -3:
+						log_printf(LOG_ERROR, "httpd", "webfs_read failed: %s", url);
+						break;
+					case -4:
+						log_printf(LOG_ERROR, "httpd", "send error: %s", url);
+						break;
+					default:
+						log_printf(LOG_DEBUG, "httpd", "file served successfully: %s", url);
+						break;
 				}
-				break;
 			}
 		}
 		hfeasy_free(url);
@@ -739,7 +866,8 @@ static void hfeasy_httpd(void)
 			https_recv_buf = hfeasy_malloc(HTTPD_BUFFER_LEN);
 			if (https_recv_buf) {
 				memset(https_recv_buf, 0, HTTPD_BUFFER_LEN);
-				http_recv_data(remotefd, https_recv_buf, HTTPD_BUFFER_LEN, &remote_addr);
+				if (http_recv_data(remotefd, https_recv_buf, HTTPD_BUFFER_LEN, &remote_addr) < 0)
+					log_printf(LOG_ERROR, "httpd", "http_recv_data failed");
 				hfeasy_free(https_recv_buf);
 			} else {
 				log_printf(LOG_ERROR, "httpd", "https_recv_buf@https_recv_data malloc fail");
@@ -785,9 +913,9 @@ static const char *css_page =
 
 void USER_FUNC styles_cbk(httpd_request_t *req)
 {
-	int len = HTTPD_BUFFER_LEN;
-	len -= httpd_send_header(req, HTTP_HDR_OK, HTTP_MIME_CSS, 0, 1);
-	httpd_snprintf(req, len, css_page);
+	if (httpd_set_header(req, HTTP_HDR_OK, HTTP_MIME_CSS, 0, 0, HTTPD_CACHE_OFF))
+		return;
+	httpd_printf(req, "%s", css_page);
 }
 
 void USER_FUNC httpd_init(void)
@@ -796,5 +924,5 @@ void USER_FUNC httpd_init(void)
 		"hfhttp_server", HTTPD_STACK_SIZE / 4, NULL, HFTHREAD_PRIORITIES_MID, NULL, NULL) != HF_SUCCESS)
 		log_printf(LOG_ERROR, "httpd", "error starting http server thread");
 
-	httpd_add_page("/styles.css", styles_cbk);
+	httpd_add_page("/styles.css", styles_cbk, 1);
 }

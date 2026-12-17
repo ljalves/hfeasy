@@ -178,13 +178,13 @@ static void USER_FUNC httpd_page_export(httpd_request_t *req)
 	unsigned int i;
 	time_t now;
 	char dt[40];
-	int len = HTTPD_BUFFER_LEN;
 
-	len -= httpd_send_header(req, HTTP_HDR_OK, HTTP_MIME_JSON, 0, 1);
+	if (httpd_set_header(req, HTTP_HDR_OK, HTTP_MIME_JSON, 0, 0, HTTPD_CACHE_OFF))
+		return;
 
 	w.buf = req->wr_ptr;
 	w.len = 0;
-	w.max = len;
+	w.max = req->buf_size - (req->wr_ptr - req->buffer);
 	w.buf[0] = '\0';
 
 	cronbuf = hfeasy_malloc(TIMER_CRON_MAX);
@@ -298,9 +298,9 @@ static const char *import_page =
 
 static void USER_FUNC httpd_page_import(httpd_request_t *req)
 {
-	int len = HTTPD_BUFFER_LEN;
-	len -= httpd_send_header(req, HTTP_HDR_OK, HTTP_MIME_HTML, 0, 1);
-	httpd_snprintf(req, len, "%s", import_page);
+	if (httpd_set_header(req, HTTP_HDR_OK, HTTP_MIME_HTML, 0, 0, HTTPD_CACHE_OFF))
+		return;
+	httpd_printf(req, "%s", import_page);
 }
 
 static int USER_FUNC import_gpio(struct hfeasy_config *c, const char *v)
@@ -328,9 +328,9 @@ static void USER_FUNC httpd_page_importset(httpd_request_t *req)
 	char *v;
 	char empty_val[] = "";
 	unsigned int i;
-	int len = HTTPD_BUFFER_LEN;
 
-	len -= httpd_send_header(req, HTTP_HDR_OK, HTTP_MIME_HTML, 0, 1);
+	if (httpd_set_header(req, HTTP_HDR_OK, HTTP_MIME_HTML, 0, 0, HTTPD_CACHE_OFF))
+		return;
 
 	if (httpd_arg_find(req, "v", &v) != 2)
 		v = empty_val;
@@ -339,7 +339,7 @@ static void USER_FUNC httpd_page_importset(httpd_request_t *req)
 		char *base;
 
 		if (strcmp(key, "gpio_config") == 0) {
-			httpd_snprintf(req, len, "%s", import_gpio(&state->cfg, v) ? "ok" : "error: bad gpio_config");
+			httpd_printf(req, "%s", import_gpio(&state->cfg, v) ? "ok" : "error: bad gpio_config");
 			return;
 		}
 		for (i = 0; i < sizeof(import_fields) / sizeof(import_fields[0]); i++) {
@@ -368,7 +368,7 @@ static void USER_FUNC httpd_page_importset(httpd_request_t *req)
 				break;
 			case F_INT:
 				if (strcmp(key, "device") == 0 && (atoi(v) < 0 || atoi(v) >= DEVICE_END)) {
-					httpd_snprintf(req, len, "%s", "error: unknown device type");
+					httpd_printf(req, "%s", "error: unknown device type");
 					return;
 				}
 				*(int *) base = atoi(v);
@@ -377,10 +377,10 @@ static void USER_FUNC httpd_page_importset(httpd_request_t *req)
 				*(time_t *) base = (time_t) atol(v);
 				break;
 			}
-			httpd_snprintf(req, len, "%s", "ok");
+			httpd_printf(req, "%s", "ok");
 			return;
 		}
-		httpd_snprintf(req, len, "%s", "error: unknown key");
+		httpd_printf(req, "%s", "error: unknown key");
 		return;
 	}
 
@@ -394,12 +394,12 @@ static void USER_FUNC httpd_page_importset(httpd_request_t *req)
 			if (strcmp(key, import_ats[i].name) != 0)
 				continue;
 			if (import_ats[i].net && !allow_net) {
-				httpd_snprintf(req, len, "%s", "skip");
+				httpd_printf(req, "%s", "skip");
 				return;
 			}
 			for (p = v; *p != '\0'; p++) {
 				if ((unsigned char) *p < 0x20) {
-					httpd_snprintf(req, len, "%s", "error: bad character");
+					httpd_printf(req, "%s", "error: bad character");
 					return;
 				}
 			}
@@ -408,18 +408,18 @@ static void USER_FUNC httpd_page_importset(httpd_request_t *req)
 			hfat_send_cmd(cmd, strlen(cmd) + 1, ans, sizeof(ans) - 1);
 			log_printf(LOG_DEBUG, "export", "import AT+%s: %s", key, ans);
 			if (strncmp(ans, "+ok", 3) == 0) {
-				httpd_snprintf(req, len, "%s", "ok");
+				httpd_printf(req, "%s", "ok");
 			} else {
 				ans[30] = '\0';
-				httpd_snprintf(req, len, "error: module answered '%s'", ans);
+				httpd_printf(req, "error: module answered '%s'", ans);
 			}
 			return;
 		}
-		httpd_snprintf(req, len, "%s", "error: unknown AT setting");
+		httpd_printf(req, "%s", "error: unknown AT setting");
 		return;
 	}
 
-	httpd_snprintf(req, len, "error: bad request");
+	httpd_printf(req, "%s", "error: bad request");
 }
 
 /* ------------------------------------------------------------------------
@@ -473,12 +473,12 @@ static void USER_FUNC httpd_page_webexport(httpd_request_t *req)
 {
 	char *tmp;
 	int total = WEB_ADDRESS_END - WEB_ADDRESS, off, n;
-	int len = HTTPD_BUFFER_LEN;
 
-	len -= httpd_send_header(req, HTTP_HDR_OK, HTTP_MIME_HTML, 0, 1);
+	if (httpd_set_header(req, HTTP_HDR_OK, HTTP_MIME_HTML, 0, 0, HTTPD_CACHE_OFF))
+		return;
 
 	if (httpd_arg_find(req, "o", &tmp) != 2) {
-		httpd_snprintf(req, len, "%s", webexport_page);
+		httpd_printf(req, "%s", webexport_page);
 		return;
 	}
 
@@ -488,15 +488,15 @@ static void USER_FUNC httpd_page_webexport(httpd_request_t *req)
 		n = WEBEXP_CHUNK;
 	if (off < 0 || n < 0)
 		n = 0;
-	len -= httpd_snprintf(req, len, "%d ", total);
+	httpd_printf(req, "%d ", total);
 	/* the flash is memory mapped (XIP) */
 	req->wr_ptr += b64_encode((const uint8_t *) (WEB_ADDRESS + off), n, req->wr_ptr);
 }
 
 void USER_FUNC export_init(void)
 {
-	httpd_add_page("/export", httpd_page_export);
-	httpd_add_page("/import", httpd_page_import);
-	httpd_add_page("/importset", httpd_page_importset);
-	httpd_add_page("/webexport", httpd_page_webexport);
+	httpd_add_page("/export", httpd_page_export, 0);
+	httpd_add_page("/import", httpd_page_import, 0);
+	httpd_add_page("/importset", httpd_page_importset, 0);
+	httpd_add_page("/webexport", httpd_page_webexport, 0);
 }

@@ -26,6 +26,8 @@ SOFTWARE.
 
 #include "hfeasy.h"
 
+#define HTTPD_AUTH_MAX 32
+
 struct hfeasy_config {
 	/* config version */
 	uint8_t		ver;
@@ -63,6 +65,9 @@ struct hfeasy_config {
 
 	/* continuation of cron, at the end so that the stored layout is unchanged */
 	char      cron_more[200];
+
+	char httpd_user[HTTPD_AUTH_MAX];
+	char httpd_pass[HTTPD_AUTH_MAX];
 };
 
 struct hfeasy_state {

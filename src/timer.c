@@ -128,7 +128,6 @@ static void USER_FUNC httpd_page_ntp(httpd_request_t *req)
 	int ret;
 	char tz_s[5], *now_s, *ntpip, *words[5] = {NULL};
 	int ntpsync = 0, en = 0;
-	int len = HTTPD_BUFFER_LEN;
 
 	cmd = hfeasy_malloc(150 + 50*2);
 	if (cmd == NULL) {
@@ -243,8 +242,9 @@ static void USER_FUNC httpd_page_ntp(httpd_request_t *req)
 	/* apply tz offset */
 	now += state->cfg.tz*60*60;
 	
-	len -= httpd_send_header(req, HTTP_HDR_OK, HTTP_MIME_HTML, 0, 1);
-	httpd_snprintf(req, len, ntp_config_page, HFEASY_VERSION_MAJOR, HFEASY_VERSION_MINOR,
+	if (httpd_set_header(req, HTTP_HDR_OK, HTTP_MIME_HTML, 0, 0, HTTPD_CACHE_OFF))
+		return;
+	httpd_printf(req, ntp_config_page, HFEASY_VERSION_MAJOR, HFEASY_VERSION_MINOR,
 					ctime(&now), tz_s, en ? "checked" : "", ntpip, ntpsync);
 	hfeasy_free(cmd);
 }	
@@ -399,7 +399,6 @@ static void USER_FUNC httpd_page_timer(httpd_request_t *req)
 	char *cron_s, *arg_val;
 	char *var, *now_s, *next_s;
 	int ret;
-	int len = HTTPD_BUFFER_LEN;
 
 	/* i:timer, j:0=s,1=m,2=h */
 	int i, j, cd[2][3];
@@ -476,8 +475,9 @@ static void USER_FUNC httpd_page_timer(httpd_request_t *req)
 	strcpy(now_s, ctime(&now));
 	strcpy(next_s, ctime(&next));
 	
-	len -= httpd_send_header(req, HTTP_HDR_OK, HTTP_MIME_HTML, 0, 1);
-	httpd_snprintf(req, len, timer_page, HFEASY_VERSION_MAJOR, HFEASY_VERSION_MINOR,
+	if (httpd_set_header(req, HTTP_HDR_OK, HTTP_MIME_HTML, 0, 0, HTTPD_CACHE_OFF))
+		return;
+	httpd_printf(req, timer_page, HFEASY_VERSION_MAJOR, HFEASY_VERSION_MINOR,
 			cd[0][2], cd[0][1], cd[0][0], cd[1][2], cd[1][1], cd[1][0], now_s, next_s, cron_s);
 
 	hfeasy_free(cron_s);
@@ -658,8 +658,8 @@ void USER_FUNC timer_init(void)
 		u_printf("timer thread create failed!\n");
 	}
 	/* cron timers are parsed by the timer thread once NTP has sync'ed */
-	httpd_add_page("/timer", httpd_page_timer);
-	httpd_add_page("/ntp", httpd_page_ntp);
+	httpd_add_page("/timer", httpd_page_timer, 0);
+	httpd_add_page("/ntp", httpd_page_ntp, 0);
 }
 
 

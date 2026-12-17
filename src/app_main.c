@@ -48,6 +48,7 @@ int USER_FUNC app_main(void)
 	hftimer_start(hfeasy_timer_create(HFTIMER_ID_MEMMON, 5000, true, memmory_monitor_cbk));
 #endif
 
+	webfs_init();
 	config_init();
 	upgrade_init();
 	network_init();

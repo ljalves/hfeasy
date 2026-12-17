@@ -313,8 +313,8 @@ static void USER_FUNC switch_state_page(httpd_request_t *req)
 	int ret;
 	int dimmer_val = 0;
 
-	int len = HTTPD_BUFFER_LEN;
-	len -= httpd_send_header(req, HTTP_HDR_OK, HTTP_MIME_HTML, 0, 1);
+	if (httpd_set_header(req, HTTP_HDR_OK, HTTP_MIME_HTML, 0, 0, HTTPD_CACHE_OFF))
+		return;
 
 	if (state->func_state & FUNC_BUZZER) {
 		ret = httpd_arg_find(req, "tone", &val);
@@ -338,7 +338,7 @@ static void USER_FUNC switch_state_page(httpd_request_t *req)
 
 		leds_ctrl_if(LED_CONFIG_HTTP, "n1f", NULL); /* got data = 1 blink */
 
-		httpd_snprintf(req, len, "{ \"set\": \"%d\", \"relay_status\": \"%d\", \"level\": \"%d\" }", dimmer_val, state->relay_state, state->dimmer_level);
+		httpd_printf(req, "{ \"set\": \"%d\", \"relay_status\": \"%d\", \"level\": \"%d\" }", dimmer_val, state->relay_state, state->dimmer_level);
 	}
 	
 	
@@ -356,7 +356,7 @@ static void USER_FUNC switch_state_page(httpd_request_t *req)
 
 		leds_ctrl_if(LED_CONFIG_HTTP, "n1f", NULL); /* got data = 1 blink */
 		
-		httpd_snprintf(req, len, "{ \"set\": \"%s\", \"relay_status\": \"%d\" }", val, state->relay_state);
+		httpd_printf(req, "{ \"set\": \"%s\", \"relay_status\": \"%d\" }", val, state->relay_state);
 		//u_printf("ret=%d, sw='%s' relay_state=%d\r\n", ret, val, state->relay_state);
 	}
 }
@@ -379,9 +379,9 @@ const char *switch_ctrl_page_html =
 
 static void USER_FUNC switch_ctrl_page(httpd_request_t *req)
 {
-	int len = HTTPD_BUFFER_LEN;
-	len -= httpd_send_header(req, HTTP_HDR_OK, HTTP_MIME_HTML, 0, 1);
-	httpd_snprintf(req, len, switch_ctrl_page_html);
+	if (httpd_set_header(req, HTTP_HDR_OK, HTTP_MIME_HTML, 0, 0, HTTPD_CACHE_OFF))
+		return;
+	httpd_printf(req, "%s", switch_ctrl_page_html);
 }
 
 static void USER_FUNC recovery_mode(void)
@@ -562,8 +562,8 @@ void USER_FUNC hfeasy_gpio_init(void)
 		}
 	}
 	
-	httpd_add_page("/state", switch_state_page);
-	httpd_add_page("/ctrl", switch_ctrl_page);
+	httpd_add_page("/state", switch_state_page, 0);
+	httpd_add_page("/ctrl", switch_ctrl_page, 0);
 }
 
 

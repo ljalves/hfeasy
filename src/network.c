@@ -161,8 +161,8 @@ static void USER_FUNC httpd_page_config_wifi(httpd_request_t *req)
 	const char *status = "";
 	int ap_params_ok = 0;
 
-	int len = HTTPD_BUFFER_LEN;
-	len -= httpd_send_header(req, HTTP_HDR_OK, HTTP_MIME_HTML, 0, 1);
+	if (httpd_set_header(req, HTTP_HDR_OK, HTTP_MIME_HTML, 0, 0, HTTPD_CACHE_OFF))
+		return;
 	
 	ans = hfeasy_malloc(500);
 	if (ans == NULL) {
@@ -352,7 +352,7 @@ static void USER_FUNC httpd_page_config_wifi(httpd_request_t *req)
 	}
 	
 render_page:
-	httpd_snprintf(req, len, config_page_wifi, HFEASY_VERSION_MAJOR, HFEASY_VERSION_MINOR,
+	httpd_printf(req, config_page_wifi, HFEASY_VERSION_MAJOR, HFEASY_VERSION_MINOR,
 					status,
 					wmode == 0 ? "selected" : "",
 					wmode == 1 ? "selected" : "",
@@ -412,8 +412,8 @@ static void USER_FUNC httpd_page_config_network(httpd_request_t *req)
 	char dhcp = 0, *ip, *mask, *gw, *dns;
 	int ret;
 
-	int len = HTTPD_BUFFER_LEN;
-	len -= httpd_send_header(req, HTTP_HDR_OK, HTTP_MIME_HTML, 0, 1);
+	if (httpd_set_header(req, HTTP_HDR_OK, HTTP_MIME_HTML, 0, 0, HTTPD_CACHE_OFF))
+		return;
 	
 	ans = hfeasy_malloc(150 + 20 * 4);
 	if (ans == NULL) {
@@ -479,7 +479,7 @@ static void USER_FUNC httpd_page_config_network(httpd_request_t *req)
 		}
 	} 
 	
-	httpd_snprintf(req, len, config_page_network, HFEASY_VERSION_MAJOR, HFEASY_VERSION_MINOR,
+	httpd_printf(req, config_page_network, HFEASY_VERSION_MAJOR, HFEASY_VERSION_MINOR,
 					dhcp ? "checked": "", ip, mask, gw, dns);
 	hfeasy_free(ans);
 	return;
@@ -566,6 +566,6 @@ void USER_FUNC network_init(void)
 	while (!hfnet_wifi_is_active())
 		msleep(100);
 
-	httpd_add_page("/config_network", httpd_page_config_network);
-	httpd_add_page("/config_wifi", httpd_page_config_wifi);
+	httpd_add_page("/config_network", httpd_page_config_network, 0);
+	httpd_add_page("/config_wifi", httpd_page_config_wifi, 0);
 }

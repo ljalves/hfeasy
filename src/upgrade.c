@@ -454,7 +454,6 @@ static void USER_FUNC upgrade_page_cbk(httpd_request_t *req)
     char *op;
     char *ota_arg;
     const char *expect_md5 = NULL;
-    size_t len = HTTPD_BUFFER_LEN;
     int op_ret;
 #if defined(__LPXX00__)
     static char ota_md5[33];
@@ -469,21 +468,23 @@ static void USER_FUNC upgrade_page_cbk(httpd_request_t *req)
     if (op_ret != 2) {
         /* no operation: only the page itself, and only via GET */
         if (req->method != HTTPD_METHOD_GET) {
-            httpd_send_header(req, HTTP_HDR_METHOD_NOT_ALLOWED, HTTP_MIME_HTML, 0, 1);
+            httpd_set_header(req, HTTP_HDR_METHOD_NOT_ALLOWED, HTTP_MIME_HTML, 0, 0, HTTPD_CACHE_OFF);
             return;
         }
-        len -= httpd_send_header(req, HTTP_HDR_OK, HTTP_MIME_HTML, 0, 1);
-        httpd_snprintf(req, len, "%s", upgrade_upload_page);
+        if (httpd_set_header(req, HTTP_HDR_OK, HTTP_MIME_HTML, 0, 0, HTTPD_CACHE_OFF))
+            return;
+        httpd_printf(req, "%s", upgrade_upload_page);
         return;
     }
 
     /* every operation changes state: POST + custom header required */
     if (req->method != HTTPD_METHOD_POST || !(req->flags & HTTPD_REQ_XHR)) {
-        httpd_send_header(req, HTTP_HDR_FORBIDDEN, HTTP_MIME_HTML, 0, 1);
+        httpd_set_header(req, HTTP_HDR_FORBIDDEN, HTTP_MIME_HTML, 0, 0, HTTPD_CACHE_OFF);
         return;
     }
 
-    len -= httpd_send_header(req, HTTP_HDR_OK, HTTP_MIME_HTML, 0, 1);
+    if (httpd_set_header(req, HTTP_HDR_OK, HTTP_MIME_HTML, 0, 0, HTTPD_CACHE_OFF))
+        return;
 
     /* URL / reboot operations: POST without body (or form-encoded) */
     if (req->mime_type == HTTP_MIME_FORM_URLENCODED ||
@@ -491,14 +492,14 @@ static void USER_FUNC upgrade_page_cbk(httpd_request_t *req)
 
         if (strcmp(op, "url") == 0) {
             if (s_started || s_url_update_ready_to_reset) {
-                httpd_snprintf(req, len, "error: another update is in progress");
+                httpd_printf(req, "error: another update is in progress");
                 return;
             }
 #if defined(__LPXX00__)
             md5_found = httpd_arg_find(req, "md5", &ota_arg);
             if (md5_found == 2 && ota_arg[0] != '\0') {
                 if (!upgrade_valid_md5(ota_arg)) {
-                    httpd_snprintf(req, len,
+                    httpd_printf(req,
                             "error: MD5 must contain exactly 32 hexadecimal characters");
                     return;
                 }
@@ -510,39 +511,39 @@ static void USER_FUNC upgrade_page_cbk(httpd_request_t *req)
 #endif
             if (httpd_arg_find(req, "url", &ota_arg) != 2 ||
                     strlen(ota_arg) == 0) {
-                httpd_snprintf(req, len, "error: invalid firmware URL");
+                httpd_printf(req, "error: invalid firmware URL");
                 return;
             }
             if (!upgrade_valid_http_url(ota_arg)) {
-                httpd_snprintf(req, len, "error: enter a valid plain HTTP URL (HTTPS is unsupported)");
+                httpd_printf(req, "error: enter a valid plain HTTP URL (HTTPS is unsupported)");
                 return;
             }
 
             if (ota_http_update(ota_arg, FW_UPG_TYPE, expect_md5) != HF_SUCCESS) {
-                httpd_snprintf(req, len, "%s",
+                httpd_printf(req, "%s",
                         s_fw_reject_reason ? s_fw_reject_reason :
                         "error: HTTP firmware update failed");
                 return;
             }
 
             s_url_update_ready_to_reset = 1;
-            httpd_snprintf(req, len, "ok");
+            httpd_printf(req, "ok");
             return;
         }
 
         if (strcmp(op, "reboot") == 0) {
             if (!s_url_update_ready_to_reset) {
-                httpd_snprintf(req, len,
+                httpd_printf(req,
                         "error: no completed URL update");
                 return;
             }
             s_url_update_ready_to_reset = 0;
-            httpd_snprintf(req, len, "ok");
+            httpd_printf(req, "ok");
             reboot();
             return;
         }
 
-        httpd_snprintf(req, len, "error: unknown operation");
+        httpd_printf(req, "error: unknown operation");
         return;
 
     /* Chunked firmware upload: raw binary body */
@@ -550,10 +551,10 @@ static void USER_FUNC upgrade_page_cbk(httpd_request_t *req)
 
         if (strcmp(op, "begin") == 0) {
             if (req->body_len != 0 || s_started || s_url_update_ready_to_reset) {
-                httpd_snprintf(req, len, "error: unable to begin firmware update");
+                httpd_printf(req, "error: unable to begin firmware update");
                 return;
             }
-            httpd_snprintf(req, len, "%s",
+            httpd_printf(req, "%s",
                     fw_update_begin() == 0 ? "ok" :
                     "error: unable to begin firmware update");
             return;
@@ -561,13 +562,13 @@ static void USER_FUNC upgrade_page_cbk(httpd_request_t *req)
 
         if (strcmp(op, "write") == 0) {
             if (!s_started || req->body_len == 0) {
-                httpd_snprintf(req, len, "error: invalid firmware data chunk");
+                httpd_printf(req, "error: invalid firmware data chunk");
                 return;
             }
             if (fw_update_write((uint8_t *)req->body, (int)req->body_len) == 0) {
-                httpd_snprintf(req, len, "ok");
+                httpd_printf(req, "ok");
             } else {
-                httpd_snprintf(req, len, "error: %s",
+                httpd_printf(req, "error: %s",
                         s_fw_reject_reason ? s_fw_reject_reason :
                         "unable to write firmware chunk");
             }
@@ -576,28 +577,28 @@ static void USER_FUNC upgrade_page_cbk(httpd_request_t *req)
 
         if (strcmp(op, "end") == 0) {
             if (req->body_len != 0) {
-                httpd_snprintf(req, len, "error: invalid end request");
+                httpd_printf(req, "error: invalid end request");
                 return;
             }
             if (fw_update_end() == 0) {
-                httpd_snprintf(req, len, "ok");
+                httpd_printf(req, "ok");
             } else {
-                httpd_snprintf(req, len, "error: %s",
+                httpd_printf(req, "error: %s",
                         s_fw_reject_reason ? s_fw_reject_reason :
                         "unable to complete firmware update");
             }
             return;
         }
 
-        httpd_snprintf(req, len, "error: unknown operation");
+        httpd_printf(req, "error: unknown operation");
         return;
     }
-    httpd_snprintf(req, len, "error: unknown operation");
+    httpd_printf(req, "error: unknown operation");
     return;
 }
 
 
 void USER_FUNC upgrade_init(void)
 {
-    httpd_add_page("/upgrade", upgrade_page_cbk);
+    httpd_add_page("/upgrade", upgrade_page_cbk, 0);
 }

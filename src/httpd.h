@@ -5,8 +5,9 @@
 
 #define HTTPD_BUFFER_LEN  (1024*4)
 #define HTTPD_MAX_ARGS    32
-#define HTTPD_REQ_XHR     0x01   /* request carried an X-Requested-With header */
-
+#define HTTPD_FILE_CHUNK 1024
+#define HTTPD_CACHE_STATIC_MAX_AGE 3600
+#define HTTPD_CACHE_OFF 0
 
 enum httpd_hdr {
 	HTTP_HDR_OK = 200,
@@ -22,6 +23,13 @@ enum httpd_hdr {
 	HTTP_HDR_INTERNAL_SERVER_ERROR = 500
 };
 
+enum httpd_req_flags {
+	HTTPD_REQ_XHR = 0x01,
+	HTTPD_REQ_CORS = 0x02,
+	HTTPD_REQ_AUTH = 0x04,
+	HTTPD_REQ_XNOSNIFF = 0x08,
+};
+
 enum httpd_mime {
 	HTTP_MIME_HTML = 0,
 	HTTP_MIME_CSS,
@@ -31,6 +39,12 @@ enum httpd_mime {
 	HTTP_MIME_TEXT,
 	HTTP_MIME_FORM_URLENCODED,
 	HTTP_MIME_FORM_MULTIPART,
+	HTTP_MIME_PNG,
+	HTTP_MIME_JPG,
+	HTTP_MIME_JPEG,
+	HTTP_MIME_GIF,
+	HTTP_MIME_SVG,
+	HTTP_MIME_ICO,
 	HTTP_MIME_NONE,
 	HTTP_MIME_END
 };
@@ -52,11 +66,16 @@ typedef struct httpd_request {
 
 	char *buffer;
 	char *wr_ptr;
-	size_t buf_len;
+	size_t buf_size;
 	int truncated;
 
 	uint8_t method;
 	uint8_t flags;
+	uint8_t reply_flags;
+	int reply_code;
+	int reply_mime_type;
+	size_t content_len;
+	uint32_t cache_max_age; /* 0 = cache off */
 
 	char *args, *body;
 	size_t body_len;
@@ -70,16 +89,17 @@ typedef void (*httpd_callback_t)(httpd_request_t *req);
 
 typedef struct httpd_page {
 	const char *url;
+	uint8_t is_public;
 	httpd_callback_t callback;
 } httpd_page_t;
 
 
 void USER_FUNC httpd_init(void);
-int USER_FUNC httpd_add_page(const char *url, httpd_callback_t callback);
+int USER_FUNC httpd_add_page(const char *url, httpd_callback_t callback, int is_public);
 char USER_FUNC *httpd_find_mime_type(int mime);
-size_t httpd_send_header(httpd_request_t *req, int code, int mime, int content_len, int cache_off);
+int httpd_set_header(httpd_request_t *req, int code, int mime, uint8_t flags, int content_len, int cache_max_age);
 int USER_FUNC httpd_arg_find(httpd_request_t *req, char *arg, char **val);
-int httpd_snprintf(httpd_request_t *req, size_t max_len,const char *fmt, ...);
+void httpd_printf(httpd_request_t *req, const char *fmt, ...);
 
 
 #endif

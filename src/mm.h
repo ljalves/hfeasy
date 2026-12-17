@@ -2,7 +2,6 @@
 #define _MM_H_
 
 #include "hfeasy.h"
-#include <stddef.h>
 
 #define hfeasy_malloc(__size)   hfmem_malloc(__size)
 #define hfeasy_free(__ptr)       hfmem_free(__ptr)
