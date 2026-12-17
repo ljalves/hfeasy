@@ -13,10 +13,8 @@ void get_ip_addr(char *ip)
 		return;
 	
 	hfat_send_cmd("AT+WANN\r\n", sizeof("AT+WANN\r\n"), ans, 150);
-	if (hfat_get_words(ans, words, 5) > 0) {
-		if ((ans[0]=='+') && (ans[1]=='o') && (ans[2]=='k')) {
-			strcpy(ip, words[2]);
-		}
+	if (hfeasy_parse_at_response(ans, words, 5) > 0) {
+		strcpy(ip, words[2]);
 	} else {
 		strcpy(ip, "");
 	}
@@ -49,11 +47,11 @@ static int read_wifi_at_command(const char *name, char *cmd, char *ans, int ans_
 	memset(ans, 0, ans_len);
 	memset(words, 0, words_len * sizeof(*words));
 	ret = hfat_send_cmd(cmd, strlen(cmd) + 1, ans, ans_len);
-	if (ret != HF_SUCCESS || strncmp(ans, "+ok", 3) != 0) {
+	if (ret < 0) {
 		log_printf(LOG_ERROR, "network", "%s query failed", name);
 		return -1;
 	}
-	if (hfat_get_words(ans, words, words_len) < min_words) {
+	if (hfeasy_parse_at_response(ans, words, words_len) < min_words) {
 		log_printf(LOG_ERROR, "network", "%s returned an incomplete response", name);
 		return -1;
 	}
@@ -241,11 +239,11 @@ static void USER_FUNC httpd_page_config_wifi(httpd_request_t *req)
 			}
 		}
 
-		if (read_wifi_at_command("AT+WAP", "AT+WAP\r\n", ans, 150, words, 5, 4) == 0 &&
-			words[1] != NULL && words[3] != NULL &&
-			strlen(words[1]) < sizeof(ap_mode) && strlen(words[3]) < sizeof(ap_channel)) {
-			snprintf(ap_mode, sizeof(ap_mode), "%s", words[1]);
-			snprintf(ap_channel, sizeof(ap_channel), "%s", words[3]);
+		if (read_wifi_at_command("AT+WAP", "AT+WAP\r\n", ans, 150, words, 5, 3) == 0 &&
+			words[0] != NULL && words[2] != NULL &&
+			strlen(words[0]) < sizeof(ap_mode) && strlen(words[2]) < sizeof(ap_channel)) {
+			snprintf(ap_mode, sizeof(ap_mode), "%s", words[0]);
+			snprintf(ap_channel, sizeof(ap_channel), "%s", words[2]);
 			ap_params_ok = 1;
 		} else {
 			log_printf(LOG_ERROR, "network", "unable to read AP mode/channel; skipping AP SSID update");
@@ -278,75 +276,75 @@ static void USER_FUNC httpd_page_config_wifi(httpd_request_t *req)
 		}
 		
 	} else {
-		if (read_wifi_at_command("AT+WMODE", "AT+WMODE\r\n", ans, 150, words, 5, 2) == 0 &&
-			words[1] != NULL) {
-			if (strcmp(words[1], "AP") == 0)
+		if (read_wifi_at_command("AT+WMODE", "AT+WMODE\r\n", ans, 150, words, 5, 1) == 0 &&
+			words[0] != NULL) {
+			if (strcmp(words[0], "AP") == 0)
 				wmode = 0;
-			else if (strcmp(words[1], "STA") == 0)
+			else if (strcmp(words[0], "STA") == 0)
 				wmode = 1;
-			else if (strcmp(words[1], "APSTA") == 0)
+			else if (strcmp(words[0], "APSTA") == 0)
 				wmode = 2;
 			else
 				log_printf(LOG_ERROR, "network", "AT+WMODE returned an unknown mode");
 		}
 
-		if (read_wifi_at_command("AT+WSSSID", "AT+WSSSID\r\n", ans, 150, words, 5, 2) == 0 &&
-			words[1] != NULL && strlen(words[1]) <= 32)
-			strcpy(ssid, words[1]);
+		if (read_wifi_at_command("AT+WSSSID", "AT+WSSSID\r\n", ans, 150, words, 5, 1) == 0 &&
+			words[0] != NULL && strlen(words[0]) <= 32)
+			strcpy(ssid, words[0]);
 		else
 			log_printf(LOG_WARN, "network", "unable to read a valid client SSID");
 
-		if (read_wifi_at_command("AT+WSKEY", "AT+WSKEY\r\n", ans, 150, words, 5, 3) == 0 &&
-			words[1] != NULL && words[2] != NULL) {
-			if (strcmp(words[1], "OPEN") == 0)
+		if (read_wifi_at_command("AT+WSKEY", "AT+WSKEY\r\n", ans, 150, words, 5, 2) == 0 &&
+			words[0] != NULL && words[1] != NULL) {
+			if (strcmp(words[0], "OPEN") == 0)
 				auth = 0;
-			else if (strcmp(words[1], "WPAPSK") == 0)
+			else if (strcmp(words[0], "WPAPSK") == 0)
 				auth = 1;
-			else if (strcmp(words[1], "WPA2PSK") == 0)
+			else if (strcmp(words[0], "WPA2PSK") == 0)
 				auth = 2;
 			else
 				log_printf(LOG_ERROR, "network", "AT+WSKEY returned unknown authentication");
 
-			if (strcmp(words[2], "NONE") == 0)
+			if (strcmp(words[1], "NONE") == 0)
 				enc = 0;
-			else if (strcmp(words[2], "TKIP") == 0)
+			else if (strcmp(words[1], "TKIP") == 0)
 				enc = 1;
-			else if (strcmp(words[2], "AES") == 0)
+			else if (strcmp(words[1], "AES") == 0)
 				enc = 2;
 			else
 				log_printf(LOG_ERROR, "network", "AT+WSKEY returned unknown encryption");
 
-			if (words[3] != NULL && strlen(words[3]) <= 64)
-				strcpy(pass, words[3]);
-			else if (words[3] != NULL)
+			if (words[2] != NULL && strlen(words[2]) <= 64)
+				strcpy(pass, words[2]);
+			else if (words[2] != NULL)
 				log_printf(LOG_ERROR, "network", "AT+WSKEY returned an oversized password");
 		}
 
-		if (read_wifi_at_command("AT+WAP", "AT+WAP\r\n", ans, 150, words, 5, 4) == 0 &&
-			words[2] != NULL && strlen(words[2]) <= 32)
-			strcpy(ap_ssid, words[2]);
+		if (read_wifi_at_command("AT+WAP", "AT+WAP\r\n", ans, 150, words, 5, 3) == 0 &&
+			words[1] != NULL && strlen(words[1]) <= 32)
+			strcpy(ap_ssid, words[1]);
 		else
 			log_printf(LOG_WARN, "network", "unable to read a valid AP SSID");
 
-		if (read_wifi_at_command("AT+WAKEY", "AT+WAKEY\r\n", ans, 150, words, 5, 3) == 0 &&
-			words[1] != NULL && words[2] != NULL) {
-			if (strcmp(words[1], "WPAPSK") == 0)
+		if (read_wifi_at_command("AT+WAKEY", "AT+WAKEY\r\n", ans, 150, words, 5, 2) == 0 &&
+			words[0] != NULL && words[1] != NULL) {
+			if (strcmp(words[0], "WPAPSK") == 0)
 				ap_auth = 1;
-			else if (strcmp(words[1], "WPA2PSK") == 0)
+			else if (strcmp(words[0], "WPA2PSK") == 0)
 				ap_auth = 2;
-			else if (strcmp(words[1], "OPEN") != 0)
+			else if (strcmp(words[0], "OPEN") != 0)
 				log_printf(LOG_ERROR, "network", "AT+WAKEY returned unknown authentication");
 
-			if (strcmp(words[2], "TKIP") == 0)
+			if (strcmp(words[1], "TKIP") == 0)
 				ap_enc = 1;
-			else if (strcmp(words[2], "AES") == 0)
+			else if (strcmp(words[1], "AES") == 0)
 				ap_enc = 2;
-			else if (strcmp(words[2], "NONE") != 0)
+			else if (strcmp(words[1], "NONE") != 0)
 				log_printf(LOG_ERROR, "network", "AT+WAKEY returned unknown encryption");
 
-			if (words[3] != NULL && strlen(words[3]) <= 64)
-				strcpy(ap_pass, words[3]);
-			else if (words[3] != NULL)
+			if (words[2] != NULL && strlen(words[2]) <= 64)
+				strcpy(ap_pass, words[2]);
+			else if (words[2] != NULL)
 				log_printf(LOG_ERROR, "network", "AT+WAKEY returned an oversized password");
 		}
 	}
@@ -462,7 +460,7 @@ static void USER_FUNC httpd_page_config_network(httpd_request_t *req)
 	} else {
 		/* get params */
 		hfat_send_cmd("AT+WANN\r\n", sizeof("AT+WANN\r\n"), ans, 150);
-		if (hfat_get_words(ans, words, 5) > 0) {
+		if (hfeasy_parse_at_response(ans, words, 5) > 0) {
 			if ((ans[0]=='+') && (ans[1]=='o') && (ans[2]=='k')) {
 				if (strcmp(words[1], "DHCP") == 0)
 					dhcp = 1;
@@ -473,7 +471,7 @@ static void USER_FUNC httpd_page_config_network(httpd_request_t *req)
 			}
 		}
 		hfat_send_cmd("AT+WSDNS\r\n", sizeof("AT+WSDNS\r\n"), ans, 150);
-		if (hfat_get_words(ans, words, 2) > 0) {
+		if (hfeasy_parse_at_response(ans, words, 2) > 0) {
 			if ((ans[0]=='+') && (ans[1]=='o') && (ans[2]=='k'))
 				strcpy(dns, words[1]);
 		}
@@ -498,15 +496,15 @@ static void USER_FUNC wifi_monitor_tmr(hftimer_handle_t timer)
 	ans = hfeasy_malloc(150 + 32);
 	cmd = ans + 150;
 	if (read_wifi_at_command("AT+WMODE", "AT+WMODE\r\n", ans, 150,
-			words, 5, 2) != 0 || words[1] == NULL) {
+			words, 5, 1) != 0 || words[0] == NULL) {
 		log_printf(LOG_ERROR, "wifimon", "Wi-Fi monitor could not read mode");
 		goto out;
 	}
-	if (strcmp(words[1], "AP") == 0)
+	if (strcmp(words[0], "AP") == 0)
 		mode = 0;
-	else if (strcmp(words[1], "STA") == 0)
+	else if (strcmp(words[0], "STA") == 0)
 		mode = 1;
-	else if (strcmp(words[1], "APSTA") == 0)
+	else if (strcmp(words[0], "APSTA") == 0)
 		mode = 2;
 	else {
 		log_printf(LOG_ERROR, "wifimon", "unknown mode");
@@ -514,20 +512,20 @@ static void USER_FUNC wifi_monitor_tmr(hftimer_handle_t timer)
 	}
 	if (mode != 0) {
 		if (read_wifi_at_command("AT+WSLK", "AT+WSLK\r\n", ans, 150,
-				words, 5, 2) != 0 || words[1] == NULL) {
+				words, 5, 1) != 0 || words[0] == NULL) {
 			log_printf(LOG_ERROR, "wifimon", "could not read station link status");
 			goto out;
 		}
-		log_printf(LOG_DEBUG, "wifimon", "wslk=%s", words[1]);
+		log_printf(LOG_DEBUG, "wifimon", "wslk=%s", words[0]);
 
-		station_connected = strcmp(words[1], "Disconnected") != 0;
+		station_connected = strcmp(words[0], "Disconnected") != 0;
 		if (station_connected) {
 			if (read_wifi_at_command("AT+WANN", "AT+WANN\r\n", ans, 150,
-					words, 5, 3) != 0 || words[2] == NULL) {
+					words, 5, 2) != 0 || words[1] == NULL) {
 				log_printf(LOG_ERROR, "wifimon", "could not read station IP");
 				goto out;
 			}
-			station_has_ip = inet_aton(words[2], &station_ip) != 0 &&
+			station_has_ip = inet_aton(words[1], &station_ip) != 0 &&
 				!ip_addr_isany(&station_ip);
 		}
 	}

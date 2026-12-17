@@ -14,6 +14,7 @@
 #include <limits.h>
 #include <math.h>
 
+#include "utils.h"
 #include "gpio.h"
 #include "httpd.h"
 #include "mqttcli.h"
