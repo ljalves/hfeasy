@@ -159,7 +159,7 @@ static void USER_FUNC httpd_page_at(httpd_request_t *req)
 		cmd[0] = '\0';
 		ans[0] = '\0';
 	}
-	httpd_printf(req, at_page, HFEASY_VERSION_MAJOR, HFEASY_VERSION_MINOR, tmp, ans);
+	httpd_printf(req, at_page, HFEASY_VERSION_MAJOR, HFEASY_VERSION_MINOR, cmd, ans);
 	return;
 }
 

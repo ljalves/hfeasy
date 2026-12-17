@@ -164,7 +164,7 @@ static void USER_FUNC httpd_page_config_wifi(httpd_request_t *req)
 	
 	ans = hfeasy_malloc(500);
 	if (ans == NULL) {
-		log_printf(LOG_ERROR, "network", "tmp@httpd_page_config_wifi malloc fail");
+		log_printf(LOG_ERROR, "network", "ans@httpd_page_config_wifi malloc fail");
 		return;
 	}
 	cmd = ans + 150;
@@ -371,7 +371,7 @@ render_page:
 					ap_enc == 1 ? "selected" : "",
 					ap_enc == 2 ? "selected" : "",
 					ap_pass);
-	hfeasy_free(tmp);
+	hfeasy_free(ans);
 	return;
 }
 
